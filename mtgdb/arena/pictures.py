@@ -4,11 +4,15 @@ Arena's deck rules say which picture formats it takes and whether it takes art
 crops (``ArenaFormat.picture_formats``, ``art_crops``). When it takes JPEGs,
 each card's print PNG is sent as the full-size 88% JPEG Arena itself made for
 its close-ups: the same picture, about a seventh of the bytes, so a 100-card
-deck is about 22 MB instead of 150. When it takes art crops, Scryfall's crop of
-each picture's art goes with it, for the art window on Arena's table.
+deck is about 22 MB instead of 150. When it takes WebP (Arena spec 0147), each
+card's picture goes as a WebP at quality 90 instead, made straight from the PNG:
+squeezed once, where the JPEG was squeezed again by Arena, so it is closer to
+the scan at about the JPEG's weight, and Arena serves it as it came. When it
+takes art crops, Scryfall's crop of each picture's art goes with it, for the
+art window on Arena's table.
 
-Both are cached beside the print PNGs and made once: the JPEG from the cached
-PNG (again only when the PNG is newer), the crop downloaded like a PNG.
+All are cached beside the print PNGs and made once: the JPEG or WebP from the
+cached PNG (again only when the PNG is newer), the crop downloaded like a PNG.
 Printing keeps using the PNGs. A picture's SHA-256 is remembered by file, size
 and time, so a deck sent again is not read through to be fingerprinted again.
 """
@@ -29,20 +33,51 @@ from mtgdb.printing.service import download_validated_image
 
 # The quality Arena's close-up copy was always made at.
 JPEG_QUALITY = 88
+# Arena spec 0147 (owner 2026-12-04, option C on the canvas): the close-up as a
+# WebP at quality 90, made once from the scan; method 4 is libwebp's default.
+WEBP_QUALITY = 90
+WEBP_METHOD = 4
 # Where a card's border colour is read for its see-through corners: a JPEG has
 # none, so they are filled with it, as Arena's own copy does.
 BORDER_AT = 0.02
 
 LIGHT_DIRECTORY = "arena_jpg"
+WEBP_DIRECTORY = "arena_webp"
 CROP_DIRECTORY = "art_crop"
 FINGERPRINTS_FILE = "arena_fingerprints.json"
 
 
 def light_jpeg(png_path, jpeg_dir):
     """Return the light JPEG of the print PNG at ``png_path``, made once into ``jpeg_dir``."""
-    os.makedirs(jpeg_dir, exist_ok=True)
+    return _made_once(png_path, jpeg_dir, ".jpg", "JPEG", quality=JPEG_QUALITY)
+
+
+def light_webp(png_path, webp_dir):
+    """Return the WebP of the print PNG at ``png_path`` (Arena spec 0147), made once into ``webp_dir``."""
+    return _made_once(png_path, webp_dir, ".webp", "WEBP", quality=WEBP_QUALITY, method=WEBP_METHOD)
+
+
+def picture_preparer(formats, image_root):
+    """The form each card picture goes in, by what Arena's rules take; None sends the PNG.
+
+    WebP first (squeezed once, Arena serves it as it came), then the light
+    JPEG; an Arena that takes neither gets the print PNG as it is.
+    """
+    formats = set(formats or ())
+    if "webp" in formats:
+        folder = os.path.join(image_root, WEBP_DIRECTORY)
+        return lambda path: light_webp(path, folder)
+    if "jpeg" in formats:
+        folder = os.path.join(image_root, LIGHT_DIRECTORY)
+        return lambda path: light_jpeg(path, folder)
+    return None
+
+
+def _made_once(png_path, folder, extension, kind, **options):
+    """The PNG made opaque and saved as ``kind``, once: remade only when the PNG is newer."""
+    os.makedirs(folder, exist_ok=True)
     stem = os.path.splitext(os.path.basename(png_path))[0]
-    target = os.path.join(jpeg_dir, f"{stem}.jpg")
+    target = os.path.join(folder, f"{stem}{extension}")
     try:
         if os.path.getmtime(target) >= os.path.getmtime(png_path):
             return target
@@ -56,7 +91,7 @@ def light_jpeg(png_path, jpeg_dir):
     opaque = Image.new("RGB", picture.size, (red, green, blue))
     opaque.paste(picture, mask=picture.getchannel("A"))
     try:
-        opaque.save(partial, "JPEG", quality=JPEG_QUALITY)
+        opaque.save(partial, kind, **options)
         os.replace(partial, target)
     finally:
         if os.path.exists(partial):

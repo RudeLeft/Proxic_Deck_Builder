@@ -147,7 +147,11 @@ def _fetch_check():
         and fetch_rules("https://p.example", "tok", opener=_Opener(_http_error(304))).status == "unchanged"
         and fetch_rules("https://p.example", "tok", opener=_Opener(_http_error(401))).status == "unauthorized"
         and fetch_rules("https://p.example", "tok", opener=_Opener(_http_error(503))).status == "unavailable"
-        and fetch_rules("https://p.example", "tok", opener=_Opener(OSError("down"))).status == "unavailable")
+        and fetch_rules("https://p.example", "tok", opener=_Opener(OSError("down"))).status == "unavailable"
+        # Arena 1.76.0 to 1.82.1 gzipped the rules twice; they are still read.
+        and fetch_rules("https://p.example", "tok", opener=_Opener(_Response(
+            200, gzip.compress(gzip.compress(body)),
+            {"Content-Encoding": "gzip", "ETag": '"v2"'}))) == RulesFetch("fresh", body, '"v2"'))
 
 
 def _no_redirect_check():

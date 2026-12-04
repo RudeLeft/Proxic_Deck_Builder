@@ -40,8 +40,8 @@ from mtgdb.arena.export import (
     ArenaExportCancelled, ArenaExportJob, ArenaExportStopped, build_package,
 )
 from mtgdb.arena.pictures import (
-    CROP_DIRECTORY, FINGERPRINTS_FILE, LIGHT_DIRECTORY, PictureFingerprints,
-    ensure_art_crop, light_jpeg,
+    CROP_DIRECTORY, FINGERPRINTS_FILE, PictureFingerprints, ensure_art_crop,
+    picture_preparer,
 )
 from mtgdb.deck.arena_check import check_for_arena
 from mtgdb.deck.arena_support import rules_from_document
@@ -602,14 +602,15 @@ class ArenaExportWindow:
         cache_dir = os.path.join(image_root, "print_png")
         export_deck = check.export_deck
         tokens = check.parts.tokens
-        # What pictures Arena takes is its rules' to say: the light JPEG and art
-        # crops from an Arena that takes them, PNGs and no crops otherwise.
+        # What pictures Arena takes is its rules' to say: a WebP (spec 0147) or
+        # the light JPEG, and art crops, from an Arena that takes them; PNGs
+        # and no crops otherwise.
         rules_format = getattr(self.rules, "format", None)
-        light = rules_format is not None and "jpeg" in rules_format.picture_formats
+        prepare = picture_preparer(
+            rules_format.picture_formats if rules_format is not None else (), image_root)
         crops = rules_format is not None and rules_format.art_crops
         # And a picture of each other printing, from an Arena that takes them.
         printings = rules_format is not None and rules_format.printing_pictures
-        light_dir = os.path.join(image_root, LIGHT_DIRECTORY)
         crop_dir = os.path.join(image_root, CROP_DIRECTORY)
 
         def job():
@@ -637,7 +638,7 @@ class ArenaExportWindow:
                     package_job, ensure_png, progress_cb=report, cancel_event=cancel_event,
                     back_faces_of=back_faces, ensure_face=ensure_face_png,
                     known_pictures=known_pictures,
-                    prepare_picture=(lambda path: light_jpeg(path, light_dir)) if light else None,
+                    prepare_picture=prepare,
                     ensure_crop=(lambda card, face: ensure_art_crop(
                         card, face, crop_dir, cancel_event=cancel_event)) if crops else None,
                     fingerprint=fingerprints)

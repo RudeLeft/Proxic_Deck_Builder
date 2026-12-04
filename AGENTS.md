@@ -1468,10 +1468,13 @@ every feature together and is exempt.
   ask for, and only those (Arena spec 0051, owner 2026-11-01). The rules'
   `format.pictures` names the picture formats Arena takes and whether it takes
   art crops; rules that do not say mean PNGs and no crops (an Arena before
-  1.28.0). When Arena takes JPEGs, each print PNG MUST go as its full-size 88%
-  JPEG with its see-through corners filled in the card's border colour, made
-  once into the image cache and remade only when the PNG is newer; printing
-  MUST keep using the PNGs. When Arena takes art crops, each picture sent (a
+  1.28.0). When Arena takes WebP (Arena spec 0147, owner 2026-12-04), each
+  print PNG MUST go as its full-size WebP at quality 90, made straight from the
+  PNG (squeezed once; Arena serves it as it came); otherwise, when Arena takes
+  JPEGs, as its full-size 88% JPEG. Either has its see-through corners filled
+  in the card's border colour, is made once into the image cache and remade
+  only when the PNG is newer; printing MUST keep using the PNGs. Art crops stay
+  Scryfall's JPEG. When Arena takes art crops, each picture sent (a
   front, a back face, a token) MUST bring Scryfall's art crop of that face under
   `art_crops/`, named as its picture is; a picture without one goes without.
   Every picture download MUST hear Cancel, mid-transfer included, and a

@@ -859,6 +859,54 @@ def _light_pictures_check():
             and not list((base / "arena_jpg").glob("*.part")))
 
 
+def _webp_pictures_check():
+    """ARN-017 (Arena spec 0147): a WebP at quality 90 from the PNG, when Arena takes WebP, else the JPEG."""
+    from PIL import Image
+    from mtgdb.arena.pictures import WEBP_QUALITY, light_webp, picture_preparer
+    deck = Deck("Webp", "modern")
+    deck.add(_card("a", "Lightning Bolt", "lea"), "main", 4)
+    with tempfile.TemporaryDirectory() as directory:
+        base = pathlib.Path(directory)
+        png = _real_png(base / "print_png" / "Lightning Bolt [LEA].png")
+        webp = light_webp(png, str(base / "arena_webp"))
+        made_at = pathlib.Path(webp).stat().st_mtime_ns
+        again = light_webp(png, str(base / "arena_webp"))
+        head = pathlib.Path(webp).read_bytes()[:12]
+        with Image.open(webp) as read:
+            size, mode, kind = read.size, read.mode, read.format
+            corner = read.convert("RGB").getpixel((2, 2))
+        light = pathlib.Path(webp).stat().st_size * 2 < pathlib.Path(png).stat().st_size
+        chosen = {
+            name: picture_preparer(formats, str(base))
+            for name, formats in (("all", {"png", "jpeg", "webp"}), ("jpeg", {"png", "jpeg"}),
+                                  ("png", {"png"}), ("none", None))}
+        webp_made = chosen["all"](str(png))
+        jpeg_made = chosen["jpeg"](str(png))
+
+        def ensure(card, cache_dir, cancel_event=None):
+            return str(png)
+
+        job = ArenaExportJob.from_deck(deck, deck_to_text(deck, include_side=False), base)
+        package = build_package(job, ensure, prepare_picture=chosen["all"])
+        kept = (again == webp and pathlib.Path(webp).stat().st_mtime_ns == made_at
+                and not list((base / "arena_webp").glob("*.part")))
+    members = _members(package)
+    return (
+        WEBP_QUALITY == 90
+        and pathlib.Path(webp).name == "Lightning Bolt [LEA].webp"
+        and head[:4] == b"RIFF" and head[8:12] == b"WEBP" and kind == "WEBP"
+        and size == (372, 520) and mode == "RGB" and light
+        # The see-through corners are filled in the border colour, as the JPEG's are.
+        and corner[0] > 120 and corner[1] < 70 and corner[2] < 70
+        # Made once: a second send reuses it.
+        and kept
+        # WebP when Arena takes it, else the light JPEG, else the PNG as it is.
+        and webp_made.endswith(".webp") and jpeg_made.endswith(".jpg")
+        and chosen["png"] is None and chosen["none"] is None
+        and f"{REAL_ART_DIRECTORY}/Lightning Bolt [LEA].webp" in members
+        and members[f"{REAL_ART_DIRECTORY}/Lightning Bolt [LEA].webp"][:4] == b"RIFF")
+
+
 def _art_crop_source_check():
     """ARN-017: each picture's art crop comes from Scryfall's own crop of that face."""
     from mtgdb.arena.pictures import art_crop_url
@@ -1013,10 +1061,9 @@ def _rules_pictures_check():
     return (
         told.max_cards == 100 and told.picture_formats == {"png", "jpeg"} and told.art_crops
         and silent.picture_formats == {"png"} and not silent.art_crops
-        # The window follows them: light JPEGs and crops only when Arena takes them.
-        and '"jpeg" in rules_format.picture_formats' in source
-        and "rules_format.art_crops" in source
-        and "if light else None" in source and "if crops else None" in source
+        # The window follows them: WebP or light JPEGs, and crops, only when Arena takes them.
+        and "picture_preparer(" in source and "prepare_picture=prepare," in source
+        and "rules_format.art_crops" in source and "if crops else None" in source
         # A picture Arena said it held but lost: sent again, every picture.
         and 'result.code == "PICTURE_NOT_HELD"' in source and "pack(None)" in source
         # A removed link stops the send before packing.
@@ -1090,6 +1137,8 @@ def main():
             _only_the_window_names_arena_check(),
         "a print PNG goes as its light JPEG: full size, much lighter, made once":
             _light_pictures_check(),
+        "a WebP at quality 90 from the PNG when Arena takes WebP, else the JPEG":
+            _webp_pictures_check(),
         "each picture's art crop is Scryfall's crop of that face": _art_crop_source_check(),
         "JPEGs and art crops when Arena takes them, stored, the same deck the same bytes":
             _jpeg_and_crops_package_check(),

@@ -6,7 +6,7 @@ memory and sent straight to the player's Deck Depot by ``arena/connection.py``
 (Arena spec 0022). Nothing is saved to disk: there is no zip to keep (ARN-014).
 
     <DeckName>.txt
-    real_cards/<Card Name> [SET].png   (or .jpg, when Arena takes JPEGs)
+    real_cards/<Card Name> [SET].png   (or .webp / .jpg, when Arena takes them)
     real_cards/<Card Name> [SET-NUM].png  (another printing of a name, see below)
     art_crops/<Card Name> [SET].jpg    (when Arena takes art crops)
     pictures.json          (only when some pictures were left out, see below)
@@ -276,7 +276,7 @@ def write_package(job, image_paths, held=(), cancel_event=None):
 
 
 def _sent_name(member_name, path):
-    """The member name with the extension of the file actually sent (``.png`` or ``.jpg``)."""
+    """The member name with the extension of the file actually sent (``.png``, ``.jpg`` or ``.webp``)."""
     stem = member_name[:-len(".png")] if member_name.endswith(".png") else member_name
     extension = os.path.splitext(path)[1].casefold() or ".png"
     return f"{stem}{extension}"

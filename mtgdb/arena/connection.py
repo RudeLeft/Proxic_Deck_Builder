@@ -56,6 +56,9 @@ SEND_TIMEOUT = 600
 # a package's limit before 1.28.0), so a bigger deck asks in batches.
 KNOWN_PICTURES_LIMIT = 200
 MAX_RULES_BYTES = 64 * 1024 * 1024
+# A gzip stream's first two bytes, and how many layers of it a rules answer may carry.
+GZIP_MAGIC = b"\x1f\x8b"
+GZIP_LAYERS = 3
 
 # Where the rules came from, for the export report.
 SOURCE_ARENA = "arena"
@@ -166,6 +169,15 @@ def _read_body(response):
         raise ValueError("response too large")
     if (response.headers.get("Content-Encoding") or "").strip().casefold() == "gzip":
         raw = gzip.decompress(raw)
+        # Arena 1.76.0 to 1.82.1 gzipped the rules twice (its own gzip, then its
+        # server's): unpack what is still gzip, a few layers at most, or those
+        # Arenas' rules could not be read and the old saved copy was used.
+        for _layer in range(GZIP_LAYERS - 1):
+            if raw[:2] != GZIP_MAGIC:
+                break
+            raw = gzip.decompress(raw)
+            if len(raw) > MAX_RULES_BYTES:
+                raise ValueError("response too large")
     return raw
 
 
