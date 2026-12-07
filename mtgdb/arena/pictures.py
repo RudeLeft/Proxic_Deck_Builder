@@ -9,10 +9,12 @@ card's picture goes as a WebP at quality 90 instead, made straight from the PNG:
 squeezed once, where the JPEG was squeezed again by Arena, so it is closer to
 the scan at about the JPEG's weight, and Arena serves it as it came. When it
 takes art crops, Scryfall's crop of each picture's art goes with it, for the
-art window on Arena's table.
+art window on Arena's table: Scryfall's JPEG, or (Arena spec 0161, when the
+rules' ``cropFormats`` list webp) a WebP at quality 80 made from it.
 
 All are cached beside the print PNGs and made once: the JPEG or WebP from the
-cached PNG (again only when the PNG is newer), the crop downloaded like a PNG.
+cached PNG (again only when the PNG is newer), the crop downloaded like a PNG
+and its WebP made from it the same way.
 Printing keeps using the PNGs. A picture's SHA-256 is remembered by file, size
 and time, so a deck sent again is not read through to be fingerprinted again.
 """

@@ -8,7 +8,7 @@ memory and sent straight to the player's Deck Depot by ``arena/connection.py``
     <DeckName>.txt
     real_cards/<Card Name> [SET].png   (or .webp / .jpg, when Arena takes them)
     real_cards/<Card Name> [SET-NUM].png  (another printing of a name, see below)
-    art_crops/<Card Name> [SET].jpg    (when Arena takes art crops)
+    art_crops/<Card Name> [SET].jpg    (when Arena takes art crops; .webp when it takes WebP crops)
     pictures.json          (only when some pictures were left out, see below)
 
 What Arena takes is its deck rules' to say (`ArenaFormat.picture_formats`,
