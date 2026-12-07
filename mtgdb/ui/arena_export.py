@@ -40,8 +40,8 @@ from mtgdb.arena.export import (
     ArenaExportCancelled, ArenaExportJob, ArenaExportStopped, build_package,
 )
 from mtgdb.arena.pictures import (
-    CROP_DIRECTORY, FINGERPRINTS_FILE, PictureFingerprints, ensure_art_crop,
-    picture_preparer,
+    CROP_DIRECTORY, FINGERPRINTS_FILE, PictureFingerprints, crop_preparer,
+    ensure_art_crop, picture_preparer,
 )
 from mtgdb.deck.arena_check import check_for_arena
 from mtgdb.deck.arena_support import rules_from_document
@@ -609,6 +609,9 @@ class ArenaExportWindow:
         prepare = picture_preparer(
             rules_format.picture_formats if rules_format is not None else (), image_root)
         crops = rules_format is not None and rules_format.art_crops
+        # Spec 0161: each crop as a WebP, from an Arena that takes them.
+        prepare_crop = crop_preparer(
+            rules_format.crop_formats if rules_format is not None else (), image_root)
         # And a picture of each other printing, from an Arena that takes them.
         printings = rules_format is not None and rules_format.printing_pictures
         crop_dir = os.path.join(image_root, CROP_DIRECTORY)
@@ -639,8 +642,8 @@ class ArenaExportWindow:
                     back_faces_of=back_faces, ensure_face=ensure_face_png,
                     known_pictures=known_pictures,
                     prepare_picture=prepare,
-                    ensure_crop=(lambda card, face: ensure_art_crop(
-                        card, face, crop_dir, cancel_event=cancel_event)) if crops else None,
+                    ensure_crop=(lambda card, face: _crop_as(prepare_crop, ensure_art_crop(
+                        card, face, crop_dir, cancel_event=cancel_event))) if crops else None,
                     fingerprint=fingerprints)
 
             def send(package):
@@ -980,6 +983,11 @@ class ArenaExportWindow:
             self.progress_bar.configure(maximum=max(total, 1), value=current)
         except (tk.TclError, AttributeError):
             pass
+
+
+def _crop_as(prepare_crop, crop):
+    """An art crop in the form Arena takes (spec 0161): Scryfall's JPEG, or its WebP."""
+    return prepare_crop(crop) if crop and prepare_crop else crop
 
 
 class ArenaExportMixin:

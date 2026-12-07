@@ -1477,6 +1477,9 @@ every feature together and is exempt.
   Scryfall's JPEG. When Arena takes art crops, each picture sent (a
   front, a back face, a token) MUST bring Scryfall's art crop of that face under
   `art_crops/`, named as its picture is; a picture without one goes without.
+  When the rules' `format.pictures.cropFormats` lists `webp` (Arena spec 0161),
+  each art crop MUST go as a WebP at quality 80 made once from Scryfall's JPEG
+  crop, named as the JPEG would be; rules that do not say take JPEG crops.
   Every picture download MUST hear Cancel, mid-transfer included, and a
   picture's SHA-256 MUST be remembered by file, size and time for the next
   send. `arena/pictures.py` owns the forms, `arena/export.py` what is packed.

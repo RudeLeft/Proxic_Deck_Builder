@@ -907,6 +907,48 @@ def _webp_pictures_check():
         and members[f"{REAL_ART_DIRECTORY}/Lightning Bolt [LEA].webp"][:4] == b"RIFF")
 
 
+def _webp_crops_check():
+    """ARN-017 (Arena spec 0161): crops as WebP 80 when the rules' cropFormats list webp, else JPEG."""
+    from PIL import Image
+    from mtgdb.arena.pictures import CROP_WEBP_QUALITY, crop_preparer, crop_webp
+    from mtgdb.deck.arena_support import _format
+    base_rules = {"minCards": 60, "maxCards": 100, "maxCopies": 4}
+    told = _format({**base_rules, "pictures": {"formats": ["png", "jpeg", "webp"], "artCrops": True,
+                                               "cropFormats": ["jpeg", "webp"]}}, [])
+    older = _format({**base_rules, "pictures": {"formats": ["png", "jpeg", "webp"], "artCrops": True}}, [])
+    deck = Deck("Crops", "modern")
+    deck.add(_card("a", "Lightning Bolt", "lea"), "main", 4)
+    with tempfile.TemporaryDirectory() as directory:
+        base = pathlib.Path(directory)
+        jpeg = base / "art_crop" / "Lightning Bolt [LEA].jpg"
+        jpeg.parent.mkdir()
+        Image.new("RGB", (626, 457), (180, 60, 30)).save(jpeg, "JPEG", quality=92)
+        webp = crop_webp(str(jpeg), str(base / "art_crop_webp"))
+        made_at = pathlib.Path(webp).stat().st_mtime_ns
+        again = crop_webp(str(jpeg), str(base / "art_crop_webp"))
+        with Image.open(webp) as read:
+            kind, size = read.format, read.size
+        kept = again == webp and pathlib.Path(webp).stat().st_mtime_ns == made_at
+        as_webp = crop_preparer(told.crop_formats, str(base))
+        as_jpeg = crop_preparer(older.crop_formats, str(base))
+        job = ArenaExportJob.from_deck(deck, deck_to_text(deck, include_side=False), base)
+        package = build_package(job, _stub_downloader(),
+                                ensure_crop=lambda card, face: as_webp(str(jpeg)))
+    members = _members(package)
+    source = (ROOT / "mtgdb/ui/arena_export.py").read_text(encoding="utf-8")
+    return (
+        CROP_WEBP_QUALITY == 80
+        and told.crop_formats == {"jpeg", "webp"} and older.crop_formats == {"jpeg"}
+        and kind == "WEBP" and size == (626, 457) and kept
+        and pathlib.Path(webp).name == "Lightning Bolt [LEA].webp"
+        and as_jpeg is None and as_webp is not None
+        and "art_crops/Lightning Bolt [LEA].webp" in members
+        and members["art_crops/Lightning Bolt [LEA].webp"][:4] == b"RIFF"
+        and not any(name.endswith(".jpg") and name.startswith("art_crops/") for name in members)
+        # The window converts each crop it fetches, only when the rules say so.
+        and "crop_preparer(" in source and "_crop_as(prepare_crop, ensure_art_crop(" in source)
+
+
 def _art_crop_source_check():
     """ARN-017: each picture's art crop comes from Scryfall's own crop of that face."""
     from mtgdb.arena.pictures import art_crop_url
@@ -1139,6 +1181,7 @@ def main():
             _light_pictures_check(),
         "a WebP at quality 90 from the PNG when Arena takes WebP, else the JPEG":
             _webp_pictures_check(),
+        "art crops go as WebP 80 when Arena's rules take them, else as JPEG": _webp_crops_check(),
         "each picture's art crop is Scryfall's crop of that face": _art_crop_source_check(),
         "JPEGs and art crops when Arena takes them, stored, the same deck the same bytes":
             _jpeg_and_crops_package_check(),

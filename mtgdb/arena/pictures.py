@@ -37,12 +37,16 @@ JPEG_QUALITY = 88
 # WebP at quality 90, made once from the scan; method 4 is libwebp's default.
 WEBP_QUALITY = 90
 WEBP_METHOD = 4
+# Arena spec 0161: an art crop as WebP at quality 80 -- it is only drawn at
+# table size, where Arena's own table copies are WebP 80 too.
+CROP_WEBP_QUALITY = 80
 # Where a card's border colour is read for its see-through corners: a JPEG has
 # none, so they are filled with it, as Arena's own copy does.
 BORDER_AT = 0.02
 
 LIGHT_DIRECTORY = "arena_jpg"
 WEBP_DIRECTORY = "arena_webp"
+CROP_WEBP_DIRECTORY = "art_crop_webp"
 CROP_DIRECTORY = "art_crop"
 FINGERPRINTS_FILE = "arena_fingerprints.json"
 
@@ -70,6 +74,20 @@ def picture_preparer(formats, image_root):
     if "jpeg" in formats:
         folder = os.path.join(image_root, LIGHT_DIRECTORY)
         return lambda path: light_jpeg(path, folder)
+    return None
+
+
+def crop_webp(jpeg_path, webp_dir):
+    """Return the WebP of Scryfall's JPEG art crop at ``jpeg_path`` (Arena spec 0161), made once."""
+    return _made_once(jpeg_path, webp_dir, ".webp", "WEBP", quality=CROP_WEBP_QUALITY,
+                      method=WEBP_METHOD)
+
+
+def crop_preparer(crop_formats, image_root):
+    """The form each art crop goes in, by what Arena's rules take; None sends Scryfall's JPEG."""
+    if "webp" in set(crop_formats or ()):
+        folder = os.path.join(image_root, CROP_WEBP_DIRECTORY)
+        return lambda path: crop_webp(path, folder)
     return None
 
 
