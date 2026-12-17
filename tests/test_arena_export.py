@@ -95,10 +95,13 @@ def _members(package):
 
 
 def _package(deck, cache, tokens=(), **options):
-    parts_text = deck_to_text(deck, include_side=False, tokens=tokens)
+    sideboard = options.pop("sideboard", False)
+    parts_text = deck_to_text(deck, include_side=sideboard, tokens=tokens,
+                              side_marker="// Sideboard")
     job = ArenaExportJob.from_deck(
         deck, parts_text, cache, token_cards=[card for card, _qty in tokens],
-        printings=options.pop("printings", False))
+        printings=options.pop("printings", False), sideboard=sideboard,
+        specialized_cards=options.pop("specialized", ()))
     return build_package(job, options.pop("ensure", _stub_downloader()), **options)
 
 
@@ -665,7 +668,7 @@ def _rows_check():
              "Allowed, but it's legendary: you can control only one at a time, so "
              "Arena asks you to discard the other."),
             (INFO, "Sideboard stays here",
-             "Arena decks have no sideboard, so its 3 cards aren't sent."),
+             "Your Proxic Arena takes no sideboard yet, so its 3 cards aren't sent."),
             (INFO, "Left out: Elspeth Emblem", "Emblems and art cards aren't part of a deck.")]
         and arena_check_rows(tokens_check)[0] == (
             OK, "60 cards", "Arena plays decks of 60 to 65 cards.")
@@ -1070,6 +1073,225 @@ def _printing_pictures_check():
         and printing_filename(_card("y", "Nameless", "tst", number="")) is None)
 
 
+# An Arena with spec 0215's sideboard: Burning Wish uses it, Lurrus is a companion.
+_SIDEBOARD_RULES = {
+    **_RULES_DOCUMENT,
+    "format": {**_RULES_DOCUMENT["format"], "maxCards": 100, "sideboard": {
+        "maxCards": 15, "copiesCountWithMain": True, "companionCounts": True,
+        "marker": "// Sideboard", "onlyWhenUsed": True,
+        "leftOutNote": "Sideboard left out: nothing in this deck uses it."}},
+    "cards": _RULES_DOCUMENT["cards"] + [
+        {"name": "Burning Wish", "faces": ["Burning Wish"], "printings": ["TST 4"],
+         "sideboard": "USES"},
+        {"name": "Lurrus of the Dream-Den", "faces": ["Lurrus of the Dream-Den"],
+         "printings": ["TST 5"], "sideboard": "COMPANION"},
+        {"name": "Lava Axe", "faces": ["Lava Axe"], "printings": ["TST 6"]},
+        {"name": "Flame Slash", "faces": ["Flame Slash"], "printings": ["TST 7"]},
+        {"name": "Mogg War Marshal", "faces": ["Mogg War Marshal"], "printings": ["TST 8"]},
+    ],
+}
+
+
+def _sideboard_check():
+    """ARN-007, ARN-008, ARN-010: a sideboard goes only when something uses it, checked with the deck."""
+    from mtgdb.ui.arena_export import BAD, INFO, OK, arena_check_rows, arena_sent_text
+    rules = rules_from_document(_SIDEBOARD_RULES)
+    old_rules = rules_from_document(_RULES_DOCUMENT)
+    forest = _card("fo", "Forest", number="1", type_line="Basic Land — Forest")
+    bolt = _card("bo", "Lightning Bolt", number="2")
+    wish = _card("bw", "Burning Wish", number="4", type_line="Sorcery")
+    lurrus = _card("lu", "Lurrus of the Dream-Den", number="5",
+                   type_line="Legendary Creature — Cat Nightmare")
+    axe = _card("la", "Lava Axe", number="6", type_line="Sorcery")
+    slash = _card("fs", "Flame Slash", number="7", type_line="Sorcery")
+    marshal = _card("mm", "Mogg War Marshal", number="8", type_line="Creature — Goblin Warrior")
+    marshal["related_parts"] = json.dumps([
+        {"component": "token", "name": "Goblin", "type_line": "Token Creature — Goblin"}])
+
+    def deck(name, main, side):
+        built = Deck(name, "modern")
+        for card, quantity in main:
+            built.add(card, "main", quantity)
+        for card, quantity in side:
+            built.add(card, "side", quantity)
+        return built
+
+    wishing = deck("Wishing", [(forest, 56), (wish, 4)],
+                   [(lurrus, 1), (axe, 1), (slash, 1), (bolt, 1)])
+    kept = check_for_arena(wishing, rules, lambda _n: [])
+    unused = deck("Unused", [(forest, 56), (bolt, 4)], [(axe, 1), (slash, 1)])
+    left = check_for_arena(unused, rules, lambda _n: [])
+    companion_only = check_for_arena(
+        deck("Companion", [(forest, 60)], [(lurrus, 1), (axe, 1)]), rules, lambda _n: [])
+    too_big = check_for_arena(
+        deck("Too Big", [(forest, 56), (wish, 4)], [(axe, 4), (slash, 4), (bolt, 4), (lurrus, 1),
+                                                    (_card("m2", "Forest", number="1"), 3)]),
+        rules, lambda _n: [])
+    copies = check_for_arena(
+        deck("Copies", [(forest, 53), (wish, 4), (bolt, 3)], [(bolt, 2)]), rules, lambda _n: [])
+    basics = check_for_arena(
+        deck("Basics", [(forest, 56), (wish, 4)], [(forest, 10)]), rules, lambda _n: [])
+    with_tokens = check_for_arena(
+        deck("Tokens", [(forest, 56), (wish, 4)], [(marshal, 1)]), rules, lambda _n: [])
+    no_side = check_for_arena(deck("None", [(forest, 56), (wish, 4)], []), rules, lambda _n: [])
+    old = check_for_arena(wishing, old_rules, lambda _n: [])
+
+    text = deck_to_text(kept.export_deck, include_side=True,
+                        tokens=[(_card("gt", "Goblin", content_kind="token"), 1)],
+                        side_marker="// Sideboard")
+    lines = text.splitlines()
+    with tempfile.TemporaryDirectory() as directory:
+        sent = _package(kept.export_deck, pathlib.Path(directory), sideboard=True)
+        held = _package(left.export_deck, pathlib.Path(directory), sideboard=False)
+    sent_pictures = sorted(name for name in _members(sent) if name.startswith(REAL_ART_DIRECTORY))
+    held_pictures = sorted(name for name in _members(held) if name.startswith(REAL_ART_DIRECTORY))
+    result = SendResult(SENT, deck_name="Wishing", total_cards=60, sideboard_cards=4)
+    left_result = SendResult(SENT, deck_name="Unused", total_cards=60,
+                             notes=("Sideboard left out: nothing in this deck uses it.",))
+    package = ArenaPackage(data=b"", filename="x.zip", card_count=2, image_count=2)
+    return (
+        rules.format.sideboard.max_cards == 15 and old_rules.format.sideboard is None
+        and rules.support.sideboard_users == frozenset({"burning_wish"})
+        and rules.support.companions == frozenset({"lurrus_of_the_dream_den"})
+        # Kept: Burning Wish uses it and Lurrus is a companion.
+        and kept.sideboard_sent and not kept.blocked and not kept.sideboard_left_out
+        and kept.sideboard_users == ("Burning Wish", "Lurrus of the Dream-Den")
+        and (OK, "Sideboard: 4 cards",
+             "Sent with the deck, because Burning Wish, Lurrus of the Dream-Den use it.")
+        in arena_check_rows(kept)
+        and arena_check_rows(kept)[0] == (OK, "60 cards", "Arena plays decks of 60 to 100 cards.")
+        # Arena's marker, never a bare "Sideboard"; the deck, then the sideboard, then tokens.
+        and "Sideboard" not in lines
+        and lines.index("// Sideboard") < lines.index("1 Lava Axe [TST:6]") < lines.index("// Tokens")
+        and lines.index("4 Burning Wish [TST:4]") < lines.index("// Sideboard")
+        and sent_pictures == sorted(f"{REAL_ART_DIRECTORY}/{name} [TST].png" for name in (
+            "Burning Wish", "Flame Slash", "Forest", "Lava Axe", "Lightning Bolt",
+            "Lurrus of the Dream-Den"))
+        # Nothing uses it: it stays here, said in Arena's words, and no picture of it goes.
+        and not left.sideboard_sent and left.sideboard_left_out and not left.blocked
+        and (INFO, "Sideboard left out: nothing in this deck uses it.",
+             "Its 2 cards stay here. A sideboard goes with the deck only when a card like "
+             "Burning Wish or a companion uses it.") in arena_check_rows(left)
+        and held_pictures == [f"{REAL_ART_DIRECTORY}/Forest [TST].png",
+                              f"{REAL_ART_DIRECTORY}/Lightning Bolt [TST].png"]
+        and "Sideboard" not in deck_to_text(left.export_deck, include_side=False)
+        # A companion alone keeps it.
+        and companion_only.sideboard_sent
+        and companion_only.sideboard_users == ("Lurrus of the Dream-Den",)
+        # 16 cards is one too many.
+        and too_big.blocked and too_big.limits.sideboard_cards == 16
+        and (BAD, "Sideboard: 16 cards",
+             "A sideboard can have at most 15 cards. This one has 16. Take out 1.")
+        in arena_check_rows(too_big)
+        and not any(row[1] == "Sideboard: 16 cards" and row[0] == OK
+                    for row in arena_check_rows(too_big))
+        # Four copies in the deck and sideboard together, said in Arena's words.
+        and copies.blocked
+        and (BAD, "Lightning Bolt: 5 copies",
+             "Arena allows 4 of a card in the deck and sideboard together. This deck has "
+             "3 in the deck and 2 in the sideboard. Take out 1.") in arena_check_rows(copies)
+        # Basic lands are exempt there too, and the sideboard is not in the deck's size.
+        and not basics.blocked and basics.limits.total_cards == 60
+        # A sideboard card's tokens count once it is sent.
+        and [token.name for token in with_tokens.missing_tokens] == ["Goblin"]
+        and not check_for_arena(deck("Tokens", [(forest, 60)], [(marshal, 1)]),
+                                rules, lambda _n: []).missing_tokens
+        # No sideboard, no word of one.
+        and not any("Sideboard" in row[1] for row in arena_check_rows(no_side))
+        # An Arena before spec 0215 takes none: it stays here, as before.
+        and not old.sideboard_sent
+        and (INFO, "Sideboard stays here",
+             "Your Proxic Arena takes no sideboard yet, so its 4 cards aren't sent.")
+        in arena_check_rows(old)
+        # Save Deck As keeps writing its own plain section.
+        and "\nSideboard\n" in deck_to_text(wishing)
+        # Arena's answer is shown as it is.
+        and arena_sent_text(result, package).endswith(" Its sideboard of 4 cards went too.")
+        and arena_sent_text(left_result, package).endswith(
+            " Sideboard left out: nothing in this deck uses it."))
+
+
+_SPECIALIZE_FACES = (
+    ("w", "Skanos, White Dragon Vassal"), ("u", "Skanos, Blue Dragon Vassal"),
+    ("b", "Skanos, Black Dragon Vassal"), ("r", "Skanos, Red Dragon Vassal"),
+    ("g", "Skanos, Green Dragon Vassal"))
+
+
+def _specialize_check():
+    """ARN-019: a Specialize card brings a picture of each card it turns into, no crop."""
+    from mtgdb.arena.export import SPECIALIZED  # noqa: F401 (the unit kind exists)
+    rules = rules_from_document({**_RULES_DOCUMENT, "cards": _RULES_DOCUMENT["cards"] + [
+        {"name": "Skanos, Dragon Vassal", "faces": ["Skanos, Dragon Vassal"],
+         "printings": ["HBG 18"]}],
+        "editions": _RULES_DOCUMENT["editions"] + [
+            {"code": "HBG", "scryfallCode": "hbg", "type": "", "date": ""}],
+        "setCodes": {"TST": "TST", "HBG": "HBG"}})
+    rows = {f"id-{letter}": _card(f"id-{letter}", name, "hbg", number=f"18{letter}")
+            for letter, name in _SPECIALIZE_FACES}
+    skanos = _card("sk", "Skanos, Dragon Vassal", "hbg", number="18",
+                   type_line="Legendary Creature — Dragon Ranger")
+    skanos["keywords"] = json.dumps(["Specialize"])
+    skanos["related_parts"] = json.dumps(
+        [{"component": "combo_piece", "id": "sk", "name": "Skanos, Dragon Vassal"}]
+        + [{"component": "combo_piece", "id": f"id-{letter}", "name": name}
+           for letter, name in _SPECIALIZE_FACES]
+        + [{"component": "token", "id": "tok", "name": "Dragon"}])
+    # A card that is not a Specialize card brings nothing for its combo pieces.
+    other = _card("ot", "Lightning Bolt", number="2")
+    other["related_parts"] = json.dumps(
+        [{"component": "combo_piece", "id": "id-w", "name": "Skanos, White Dragon Vassal"}])
+    forest = _card("fo", "Forest", number="1", type_line="Basic Land — Forest")
+    asked = []
+
+    def cards_of(ids):
+        asked.append(list(ids))
+        return [rows.get(identifier) for identifier in ids]
+
+    holding = Deck("Skanos", "modern")
+    holding.add(forest, "main", 55)
+    holding.add(skanos, "main", 1)
+    holding.add(other, "main", 4)
+    check = check_for_arena(holding, rules, lambda _n: [], cards_of)
+    plain = Deck("Plain", "modern")
+    plain.add(forest, "main", 56)
+    plain.add(other, "main", 4)
+    plain_check = check_for_arena(plain, rules, lambda _n: [], cards_of)
+
+    def crop(card, face_index):
+        path = pathlib.Path(tempfile.gettempdir()) / f"crop-{card['id']}.jpg"
+        path.write_bytes(b"\xff\xd8\xff" + card["id"].encode())
+        return str(path)
+
+    with tempfile.TemporaryDirectory() as directory:
+        package = _package(check.export_deck, pathlib.Path(directory),
+                           specialized=check.specialize_faces, ensure_crop=crop)
+        missing = _package(check.export_deck, pathlib.Path(directory),
+                           specialized=[dict(rows["id-w"], image_png=None)])
+    members = _members(package)
+    decklist = members["Skanos.txt"].decode("utf-8")
+    faces = sorted(f"{REAL_ART_DIRECTORY}/{name} [HBG].png" for _l, name in _SPECIALIZE_FACES)
+    return (
+        [row["name"] for row in check.specialize_faces] == [name for _l, name in _SPECIALIZE_FACES]
+        and asked[0] == [f"id-{letter}" for letter, _n in _SPECIALIZE_FACES]
+        and not check.blocked
+        and all(face in members for face in faces)
+        and f"{REAL_ART_DIRECTORY}/Skanos, Dragon Vassal [HBG].png" in members
+        # No crop for a specialized card; the base card keeps its own.
+        and "art_crops/Skanos, Dragon Vassal [HBG].jpg" in members
+        and not any(name.startswith("art_crops/Skanos, White") for name in members)
+        and package.specialized_pictures == 5 and package.missing_art == ()
+        and package.image_count == 3 + 5
+        # Arena's name rule gives each face its own key; no deck line names one.
+        and {_arena_index_key(face) for face in faces} == {
+            name.lower() for _l, name in _SPECIALIZE_FACES}
+        and "Skanos, White" not in decklist and "1 Skanos, Dragon Vassal" in decklist
+        # A deck with none brings none, and does not ask; nor does a check with no reader.
+        and plain_check.specialize_faces == () and len(asked) == 1
+        and check_for_arena(holding, rules, lambda _n: []).specialize_faces == ()
+        # A face with no picture is left out quietly: the card still plays.
+        and missing.missing_art == () and missing.specialized_pictures == 0)
+
+
 def _fingerprints_check():
     """ARN-017: a picture's SHA-256 is remembered by file, size and time, and kept for the next send."""
     from mtgdb.arena.pictures import PictureFingerprints
@@ -1190,6 +1412,9 @@ def main():
         "a picture's fingerprint is remembered for the next send": _fingerprints_check(),
         "what pictures go is Arena's rules' to say, and the window follows them":
             _rules_pictures_check(),
+        "a sideboard goes only when something uses it, checked with the deck (spec 0215)":
+            _sideboard_check(),
+        "a Specialize card brings each card it turns into (spec 0207)": _specialize_check(),
     }
     ok = True
     for label, passed in checks.items():

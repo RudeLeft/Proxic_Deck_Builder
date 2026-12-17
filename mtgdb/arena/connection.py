@@ -343,6 +343,10 @@ class SendResult:
     total_cards: int = 0
     token_pictures: int = 0
     code: str = ""
+    # Arena spec 0215: the sideboard cards Arena kept, and its own sentences
+    # for the player ("Sideboard left out: nothing in this deck uses it.").
+    sideboard_cards: int = 0
+    notes: tuple = ()
 
 
 def _multipart(fields, file_field, filename, data):
@@ -415,7 +419,9 @@ def send_deck(address, token, data, filename, name=None, opener=None, progress=N
             SENT, deck_name=str(payload.get("displayName") or ""),
             deck_id=str(payload.get("deckId") or ""),
             total_cards=int(payload.get("totalCards") or 0),
-            token_pictures=int(payload.get("tokenPictures") or 0))
+            token_pictures=int(payload.get("tokenPictures") or 0),
+            sideboard_cards=int(payload.get("sideboardCards") or 0),
+            notes=tuple(str(note) for note in payload.get("notes") or () if note))
     except urllib.error.HTTPError as error:
         if error.code == 401:
             return SendResult(UNAUTHORIZED)

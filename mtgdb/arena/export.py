@@ -32,6 +32,15 @@ back face, filed under that face's own name in the same shape, because Arena
 maps an image to a face by that face's name and draws a transformed permanent
 from it. Split, adventure and flip cards are one picture and add nothing.
 
+A deck's sideboard goes too when Arena keeps it (Arena spec 0215: something
+in the deck uses it), after the decklist's ``// Sideboard`` line, and its cards
+bring their pictures exactly as the main deck's do.
+
+A Specialize card (Arena spec 0207) brings a picture of each card it can turn
+into, filed under that card's own name in the same shape (`Skanos, White
+Dragon Vassal [HBG]`), with no art crop: no deck line names those cards, and
+Arena keys their pictures by name.
+
 The decklist's Tokens section lists the token cards the deck holds, and each
 brings its picture the same way: in a game, Arena dresses a token in the
 picture of the same name (ARN-013).
@@ -87,14 +96,19 @@ _ILLEGAL_FILENAME_CHARACTERS = '<>:"/\\|?*'
 # A build unit that is another printing of a name (Arena spec 0053): neither a
 # card's own picture nor a token's, and never reported as missing art.
 PRINTING = "printing"
+# A build unit that is a card a Specialize card turns into (Arena spec 0207):
+# filed by its own name, with no art crop, never reported as missing art.
+SPECIALIZED = "specialized"
 
 
 @dataclass(frozen=True)
 class ArenaExportJob:
     """A stable snapshot of one deck's package, safe to hand to a worker.
 
-    ``cards`` are the distinct main-deck cards that bring a picture;
-    ``token_cards`` the token cards of the decklist's Tokens section.
+    ``cards`` are the distinct cards that bring a picture (the main deck's,
+    and the sideboard's when it is sent); ``token_cards`` the token cards of
+    the decklist's Tokens section; ``specialized_cards`` the cards the deck's
+    Specialize cards turn into.
     """
 
     deck_name: str
@@ -104,17 +118,21 @@ class ArenaExportJob:
     token_cards: tuple[dict, ...] = ()
     # The other printings of names held in more than one (Arena spec 0053).
     printing_cards: tuple[dict, ...] = ()
+    specialized_cards: tuple[dict, ...] = ()
 
     @classmethod
-    def from_deck(cls, deck, deck_text, cache_dir, token_cards=(), printings=False):
+    def from_deck(cls, deck, deck_text, cache_dir, token_cards=(), printings=False,
+                  sideboard=False, specialized_cards=()):
+        boards = ("main", "side") if sideboard else ("main",)
         return cls(
             deck_name=str(getattr(deck, "name", "Deck") or "Deck"),
             deck_text=str(deck_text),
-            cards=tuple(copy.deepcopy(distinct_art_cards(deck))),
+            cards=tuple(copy.deepcopy(distinct_art_cards(deck, boards))),
             cache_dir=os.fspath(cache_dir),
             token_cards=tuple(copy.deepcopy(list(token_cards))),
             printing_cards=tuple(copy.deepcopy(
-                other_printing_cards(deck) if printings else [])))
+                other_printing_cards(deck, boards) if printings else [])),
+            specialized_cards=tuple(copy.deepcopy(list(specialized_cards))))
 
 
 @dataclass(frozen=True)
@@ -135,6 +153,8 @@ class ArenaPackage:
     token_pictures: int = 0
     # Art crops sent or named with the pictures (Arena spec 0051).
     crop_count: int = 0
+    # Of ``image_count``, the cards Specialize cards turn into (Arena spec 0207).
+    specialized_pictures: int = 0
 
 
 def front_face_name(name):
@@ -162,16 +182,22 @@ def art_filename(card):
     return f"{cleaned} [{set_code}].png" if set_code else f"{cleaned}.png"
 
 
-def distinct_art_cards(deck):
-    """Return one card per distinct name of the main deck, in deck order.
+def _entries(deck, boards):
+    for board in boards:
+        yield from deck.entries(board)
 
-    Arena has no sideboard, so a card held only there is not exported and gets
-    no art. Arena's art index is keyed by card name, so a second printing of
-    the same name could only overwrite the first. The deck's own first printing
-    of a name wins, which is the copy the player is holding.
+
+def distinct_art_cards(deck, boards=("main",)):
+    """Return one card per distinct name of ``boards``, in deck order.
+
+    A sideboard is in ``boards`` only when it is sent (Arena spec 0215), so a
+    card held only in one that stays here gets no art. Arena's art index is
+    keyed by card name, so a second printing of the same name could only
+    overwrite the first. The deck's own first printing of a name wins, which
+    is the copy the player is holding: the main deck's before the sideboard's.
     """
     seen = {}
-    for entry in deck.entries("main"):
+    for entry in _entries(deck, boards):
         card = entry.get("card") or {}
         name = front_face_name(card.get("name")).casefold()
         if name and name not in seen:
@@ -196,15 +222,15 @@ def printing_filename(card):
     return f"{named[:-len(f' [{set_code}].png')]} [{set_code}-{number}].png"
 
 
-def other_printing_cards(deck):
-    """Return each main-deck printing of a name after the deck's first, in deck order.
+def other_printing_cards(deck, boards=("main",)):
+    """Return each printing of a name in ``boards`` after the deck's first, in deck order.
 
     The first printing of a name is that name's picture
     (`distinct_art_cards`); these are the rest, one per printing, so a name
     held in one printing adds nothing.
     """
     first, others = {}, {}
-    for entry in deck.entries("main"):
+    for entry in _entries(deck, boards):
         card = entry.get("card") or {}
         name = front_face_name(card.get("name")).casefold()
         printing = (str(card.get("set_code") or "").casefold(),
@@ -308,8 +334,9 @@ def build_package(
     `cancel_event`, so Cancel stops a picture mid-download.
     """
     # One unit per image: each card's front, then its back faces, then each
-    # other printing (Arena spec 0053), then each token card. A back face is
-    # filed under its own name but carries the front's set code.
+    # other printing (Arena spec 0053), then each card a Specialize card turns
+    # into (spec 0207), then each token card. A back face is filed under its
+    # own name but carries the front's set code.
     units = []
     for card in job.cards:
         units.append((card, None, card, False))
@@ -319,6 +346,8 @@ def build_package(
                     "name": face_name, "set_code": card.get("set_code")}, False))
     for card in job.printing_cards:
         units.append((card, None, card, PRINTING))
+    for card in job.specialized_cards:
+        units.append((card, None, card, SPECIALIZED))
     for token in job.token_cards:
         units.append((token, None, token, True))
     total = len(units)
@@ -326,6 +355,7 @@ def build_package(
     missing = []
     back_faces = 0
     token_pictures = 0
+    specialized = 0
     crops = 0
     for index, (card, face_index, art_card, is_token) in enumerate(units, 1):
         check_cancel(
@@ -357,7 +387,10 @@ def build_package(
                     back_faces += 1
                 if is_token is True:
                     token_pictures += 1
-                crop = _crop_for(ensure_crop, card, face_index, cancel_event)
+                if is_token is SPECIALIZED:
+                    specialized += 1
+                crop = (None if is_token is SPECIALIZED
+                        else _crop_for(ensure_crop, card, face_index, cancel_event))
                 if crop:
                     image_paths[f"{CROP_DIRECTORY}/{_sent_name(member_name, crop)}"] = crop
                     crops += 1
@@ -392,7 +425,8 @@ def build_package(
         card_count=len(job.cards), image_count=pictures,
         held_count=sum(1 for member in held if member.startswith(f"{REAL_ART_DIRECTORY}/")),
         missing_art=tuple(missing),
-        back_face_count=back_faces, token_pictures=token_pictures, crop_count=crops)
+        back_face_count=back_faces, token_pictures=token_pictures, crop_count=crops,
+        specialized_pictures=specialized)
 
 
 def _same_name(member, filed):

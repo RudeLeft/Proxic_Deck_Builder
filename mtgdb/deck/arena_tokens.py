@@ -16,7 +16,9 @@ plays, without a picture, so the export window tells the player and never
 stops the send (ARN-010). The wording belongs to the UI,
 and the name key to ``arena_support``.
 
-Only the main deck counts, because the sideboard is not exported. Tokens are
+The main deck's cards count, and a sideboard's too when it is sent (Arena
+spec 0215: a wish can fetch a card that makes tokens). Token cards themselves
+travel from the main deck only. Tokens are
 grouped by name and type line, so several Scryfall tokens of one kind (a 1/1 and
 a 2/2 Goblin, say) read as one line and name every card that can make it.
 """
@@ -101,10 +103,15 @@ class ArenaToken:
     makers: tuple[str, ...]
 
 
-def deck_tokens(deck):
-    """Return the tokens the main deck's cards can create, by token name."""
+def _entries(deck, boards):
+    for board in boards:
+        yield from deck.entries(board)
+
+
+def deck_tokens(deck, boards=("main",)):
+    """Return the tokens the cards of ``boards`` can create, by token name."""
     found = {}
-    for entry in deck.entries("main"):
+    for entry in _entries(deck, boards):
         card = entry.get("card") or {}
         # A token card does not make itself.
         if is_game_piece(card):
@@ -130,8 +137,8 @@ def deck_tokens(deck):
         for item in ordered)
 
 
-def token_status(deck):
-    """Return ``(held, missing)``: the tokens the main deck's cards make, split
+def token_status(deck, boards=("main",)):
+    """Return ``(held, missing)``: the tokens the cards of ``boards`` make, split
     by whether a token card of that name is in the main deck.
 
     Matched by name alone, as Arena matches a picture to a token in play
@@ -141,6 +148,6 @@ def token_status(deck):
         _token_name_key((entry.get("card") or {}).get("name"))
         for entry in deck.entries("main") if is_token_card(entry.get("card"))}
     held, missing = [], []
-    for token in deck_tokens(deck):
+    for token in deck_tokens(deck, boards):
         (held if _token_name_key(token.name) in held_names else missing).append(token)
     return tuple(held), tuple(missing)

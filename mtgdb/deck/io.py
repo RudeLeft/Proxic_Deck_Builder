@@ -89,18 +89,21 @@ def read_deck_text(path):
 TOKENS_SECTION = "// Tokens"
 
 
-def deck_to_text(deck, include_side=True, tokens=()):
+def deck_to_text(deck, include_side=True, tokens=(), side_marker="Sideboard"):
     """Serialize a portable TXT decklist preserving exact printings.
 
     ``include_side=False`` writes the main deck alone, for a destination that
-    has no sideboard (Proxic Arena export). ``tokens``, ``(card, quantity)``
-    pairs, adds Proxic Arena's token section after the deck.
+    takes no sideboard (a Proxic Arena export whose sideboard stays here).
+    ``side_marker`` is the line that starts the sideboard: Proxic Arena's is
+    ``// Sideboard`` (its spec 0215), and it refuses a bare ``Sideboard``.
+    ``tokens``, ``(card, quantity)`` pairs, adds Proxic Arena's token section
+    after the deck and its sideboard.
     """
     lines = [f"// {deck.name} ({deck.fmt})", ""]
     lines.extend(_line_for(entry) for entry in deck.entries("main"))
     side = deck.entries("side") if include_side else []
     if side:
-        lines.extend(("", "Sideboard"))
+        lines.extend(("", side_marker))
         lines.extend(_line_for(entry) for entry in side)
     if tokens:
         lines.extend(("", TOKENS_SECTION))

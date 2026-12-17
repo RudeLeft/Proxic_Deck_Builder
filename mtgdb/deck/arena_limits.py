@@ -10,8 +10,11 @@ Arena export UI, and the name key belongs to ``arena_support``. It knows no
 number of its own, so a change to Arena's format reaches the export with no
 change here.
 
-Only the main board counts, because the sideboard is not exported. Copies are
-counted per name as Proxic Arena resolves it -- the front face, case-folded and
+The main deck's size counts the main board alone. A sideboard is measured
+only when it is sent (Arena spec 0215, ``ArenaFormat.sideboard``): its own size
+against its largest, and its copies added to the main deck's, since Arena
+allows four of a card in the deck and sideboard together. Copies are counted
+per name as Proxic Arena resolves it -- the front face, case-folded and
 accent-stripped -- so two printings of one card add together.
 
 It also finds the legendary permanents a deck holds more than once. That never
@@ -50,6 +53,12 @@ class ArenaDeckLimits:
     # (name as stored, copies in the deck) for each legendary permanent held
     # more than once, by name. A warning, never a reason to refuse.
     legendary_repeats: tuple[tuple[str, int], ...] = ()
+    # The sideboard, when it is sent (Arena spec 0215): its cards, its largest
+    # size, and (name, copies in the sideboard) for each card over the copy
+    # limit with some of its copies there.
+    sideboard_cards: int = 0
+    max_sideboard: int = 0
+    sideboard_copies: tuple[tuple[str, int], ...] = ()
 
     @property
     def cards_over(self):
@@ -62,10 +71,15 @@ class ArenaDeckLimits:
         return max(0, self.min_cards - self.total_cards)
 
     @property
+    def sideboard_over(self):
+        """How many cards past the sideboard's largest, or 0 (0 when none is sent)."""
+        return max(0, self.sideboard_cards - self.max_sideboard)
+
+    @property
     def allowed(self):
         return not (
             self.cards_over or self.cards_short or self.over_copy_limit
-            or self.short_side_decks)
+            or self.short_side_decks or self.sideboard_over)
 
 
 def _is_legendary_permanent(card):
@@ -83,35 +97,52 @@ def _is_legendary_permanent(card):
     return False
 
 
-def arena_deck_limits(deck, rules_format):
-    """Measure ``deck``'s main board against ``rules_format`` (an ``ArenaFormat``)."""
+def arena_deck_limits(deck, rules_format, sideboard=False):
+    """Measure ``deck`` against ``rules_format`` (an ``ArenaFormat``).
+
+    The main board always; the sideboard too when ``sideboard`` is true, that
+    is when it is sent and the format takes one.
+    """
+    side_rules = rules_format.sideboard if sideboard else None
+    boards = ("main", "side") if side_rules is not None else ("main",)
     groups = {}
-    for entry in deck.entries("main"):
-        card = entry.get("card") or {}
-        quantity = int(entry.get("qty", 0))
-        stored = str(card.get("name") or "").strip()
-        # A card with no name still counts toward the deck's size.
-        key = card_key(stored) or object()
-        bucket = groups.setdefault(
-            key, {"name": stored, "copies": 0, "cards": [], "named": stored != ""})
-        bucket["copies"] += quantity
-        bucket["cards"].append(card)
+    for board in boards:
+        for entry in deck.entries(board):
+            card = entry.get("card") or {}
+            quantity = int(entry.get("qty", 0))
+            stored = str(card.get("name") or "").strip()
+            # A card with no name still counts toward the deck's size.
+            key = card_key(stored) or object()
+            bucket = groups.setdefault(
+                key, {"name": stored, "copies": 0, "side": 0, "cards": [],
+                      "named": stored != ""})
+            if board == "main":
+                bucket["copies"] += quantity
+                bucket["cards"].append(card)
+            else:
+                bucket["side"] += quantity
 
     total = 0
     side_totals = {}
     over = []
+    side_copies = []
     repeats = []
     for key, bucket in groups.items():
         section = rules_format.sections.get(key) if bucket["named"] else None
+        copies = bucket["copies"]
         if section is None:
             total += bucket["copies"]
             limit = (None if key in rules_format.unlimited
                      else rules_format.max_copies)
+            if side_rules is not None and side_rules.copies_with_main:
+                copies += bucket["side"]
         else:
             side_totals[section] = side_totals.get(section, 0) + bucket["copies"]
             limit = rules_format.side_decks[section][1]
-        if bucket["named"] and limit is not None and bucket["copies"] > limit:
-            over.append((bucket["name"], bucket["copies"], limit))
+        if bucket["named"] and limit is not None and copies > limit:
+            over.append((bucket["name"], copies, limit))
+            if copies != bucket["copies"]:
+                side_copies.append((bucket["name"], bucket["side"]))
         if bucket["copies"] > 1 and any(
                 _is_legendary_permanent(card) for card in bucket["cards"]):
             repeats.append((bucket["name"], bucket["copies"]))
@@ -125,4 +156,8 @@ def arena_deck_limits(deck, rules_format):
     return ArenaDeckLimits(
         total_cards=total, min_cards=rules_format.min_cards,
         max_cards=rules_format.max_cards, over_copy_limit=tuple(over),
-        short_side_decks=tuple(short), legendary_repeats=tuple(repeats))
+        short_side_decks=tuple(short), legendary_repeats=tuple(repeats),
+        sideboard_cards=(sum(bucket["side"] for bucket in groups.values())
+                         if side_rules is not None else 0),
+        max_sideboard=side_rules.max_cards if side_rules is not None else 0,
+        sideboard_copies=tuple(sorted(side_copies, key=lambda item: item[0].casefold())))

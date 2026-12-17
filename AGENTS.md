@@ -233,8 +233,8 @@ only in the module that owns X.
 | `mtgdb/deck/arena_limits.py` | Measuring a deck against Arena's format as its rules state it -- the deck's size, copies per name with only the listed basic lands exempt, the Contraption and Attraction side decks -- and finding the legendary permanents a deck holds more than once |
 | `mtgdb/deck/arena_tokens.py` | Dividing a deck into its cards, its token cards (sent as pictures) and its emblems and art cards (left out); finding which tokens the deck's cards make, from Scryfall related parts, and which have no token card in the deck |
 | `mtgdb/deck/arena_printings.py` | Deciding whether Proxic Arena accepts a card's printing by its rules, and which printing it has to send instead: same set first, then the first in Arena's order Scryfall can picture, else the name alone |
-| `mtgdb/deck/arena_check.py` | One detached deck checked against Arena's rules for the export window: its parts, the printings it goes in, its limits, unplayable cards and token pictures, and whether Arena would refuse it |
-| `mtgdb/arena/export.py` | Proxic Arena package contents: the art filename Arena indexes, one image per distinct card name and token (and each other printing, ARN-018), the pictures Arena already holds left out, and the zip built in memory |
+| `mtgdb/deck/arena_check.py` | One detached deck checked against Arena's rules for the export window: its parts, the printings it goes in, its limits, unplayable cards and token pictures, whether its sideboard goes (ARN-008), its Specialize cards' faces (ARN-019), and whether Arena would refuse it |
+| `mtgdb/arena/export.py` | Proxic Arena package contents: the art filename Arena indexes, one image per distinct card name and token (and each other printing, ARN-018, and each card a Specialize card turns into, ARN-019), the sideboard's pictures when it is sent (ARN-008), the pictures Arena already holds left out, and the zip built in memory |
 | `mtgdb/arena/pictures.py` | The pictures a deck sends to Proxic Arena in the forms its deck rules ask for: the light JPEG of each print PNG, each picture's art crop, both cached beside the print PNGs, and remembered picture fingerprints |
 | `mtgdb/arena/connection.py` | This computer's link to a Proxic Arena: the Arena address rule, trading a one-time code for a device token, keeping the link and its sealed token, downloading the deck rules and choosing between the fresh, saved and built-in copies, reading the player's deck names, asking which pictures Arena holds, and sending a deck |
 | `mtgdb/database/authorities.py` | Declarative registry of upstream Scryfall catalogs the application understands, their semantic roles, subtype applicability, and compatibility metadata keys; never value whitelists |
@@ -1238,8 +1238,8 @@ every feature together and is exempt.
   dropping them. _Verification:_ **AUTO**.
 - **ARN-001 — MUST:** Give Proxic Arena everything it needs to play the deck
   and nothing it does not: one package holding the decklist at its root beside
-  a `real_cards/` directory of card pictures, for the main deck alone (ARN-008),
-  with the deck's token cards in the decklist's Tokens section (ARN-013) and,
+  a `real_cards/` directory of card pictures, for the main deck and a sideboard
+  Arena keeps (ARN-008), with the deck's token cards in the decklist's Tokens section (ARN-013) and,
   when Arena already holds some pictures, a `pictures.json` naming them instead
   (ARN-014). Arena draws a real picture only for a card whose deck brought one,
   so a bare decklist plays through Arena's own drawn cards. The package is sent
@@ -1312,8 +1312,11 @@ every feature together and is exempt.
   problem is a red row in plain words -- the deck's size, each over-limit card
   by name, each short side deck, each unplayable card -- and the footer says to
   fix them. Side-deck cards, which Arena reads as its rules list them, and token
-  cards (ARN-013) are not in the main deck's count. Only the main board counts,
-  because the sideboard is not sent (ARN-008). Copies are counted per name as
+  cards (ARN-013) are not in the main deck's count. Only the main board is the
+  deck's size; a sideboard that is sent (ARN-008) is red past the rules'
+  `format.sideboard.maxCards` (15 today), and its copies add to the main deck's
+  when `copiesCountWithMain`, worded as Arena words them ("in the deck and
+  sideboard together"). Copies are counted per name as
   Arena resolves it -- the front face, by `deck/arena_support.py`'s key -- so
   printings and faces of one card add together. A legendary card is held to the
   same limit, and repeating one is a warning rather than a refusal (ARN-009).
@@ -1321,14 +1324,25 @@ every feature together and is exempt.
   rules, measured on a detached snapshot on the worker, never the live deck.
   `Save Deck As` and JSON export MUST NOT apply these limits (DECK-012), and the
   legality panel keeps its own per-format rules. _Verification:_ **AUTO**.
-- **ARN-008 — MUST:** Send the main deck alone, because Proxic Arena has no
-  sideboard: the decklist MUST omit the `Sideboard` section, the package MUST
-  hold no art for a card only the sideboard holds, and the size, copy and
-  playability checks (ARN-007, DECK-012) MUST look at that same main deck. When
-  the deck has sideboard cards the window MUST say, in plain words and with
-  their count, that the sideboard stays here; a deck with none MUST NOT mention
-  a sideboard. `Save Deck As` and JSON export MUST keep the sideboard
-  (DECK-012). _Verification:_ **AUTO**.
+- **ARN-008 — MUST:** Send a deck's sideboard only when Proxic Arena keeps it
+  (Arena spec 0215, owner 2026-12-16): the rules' `format.sideboard` is an
+  object (an older Arena's `false` or nothing means no sideboard), and, while
+  it says `onlyWhenUsed`, a main-deck card the rules' cards mark `sideboard`
+  `USES` (Burning Wish) or a sideboard card marked `COMPANION` uses it -- the
+  marks are Arena's, never read from rules text here (ARN-015). A sent sideboard
+  MUST follow the main deck after the rules' `marker` line (`// Sideboard`,
+  never a bare `Sideboard`, which Arena refuses) and before the Tokens section,
+  bring its cards' pictures, printings and crops as the main deck's do, and be
+  in the size, copy, playability, printing and token checks (ARN-007, ARN-010,
+  ARN-011). A sideboard not sent MUST bring no line and no picture of a card
+  only it holds, and the checks MUST look at the main deck alone. The window
+  MUST say in plain words, with the count, whether the sideboard goes and which
+  cards use it, is left out in the rules' `leftOutNote` words, or stays here
+  because this Arena takes none; a deck with no sideboard MUST NOT mention one.
+  After a send it MUST say how many sideboard cards Arena kept and show
+  Arena's `notes` as they are. `Save Deck As` and JSON export MUST keep the
+  sideboard as before (DECK-012). `deck/arena_check.py` decides whether it
+  goes. _Verification:_ **AUTO**.
 - **ARN-009 — MUST:** Warn, and never refuse, when the main deck holds more than
   one copy of a legendary permanent's name. A legendary permanent is a card with
   the Legendary supertype and a permanent type (artifact, battle, creature,
@@ -1347,8 +1361,8 @@ every feature together and is exempt.
   the main deck MUST be a warning -- it still plays, drawn without a picture --
   and MUST NEVER stop a send (owner decision S5). The tokens come from each
   card's `related_parts` entries whose component is `token`, parsed through
-  `core/scryfall_json.py`, never a second parser; only the main deck is read
-  (ARN-008); tokens of one name and type line are one entry that names the deck
+  `core/scryfall_json.py`, never a second parser; the main deck is read, and
+  the sideboard when it is sent (ARN-008); tokens of one name and type line are one entry that names the deck
   cards able to make it, capped with the remainder counted. `deck/arena_tokens.py`
   finds and matches them; `ui/arena_export.py` words a row per token and offers
   **Find token**, which searches for token cards of that name with the Search
@@ -1494,6 +1508,17 @@ every feature together and is exempt.
   printing adds nothing; a missing printing picture is not missing art (the
   line wears its name's). Rules that do not say mean one picture per name.
   `arena/export.py` owns it. _Verification:_ **AUTO**.
+- **ARN-019 — MUST:** Send a picture of each card a Specialize card turns into
+  (Arena spec 0207, owner 2026-12-16), so a specialized card wears its own
+  picture in a game instead of a name: for each card sent whose keywords hold
+  Specialize, every `related_parts` entry whose component is `combo_piece`,
+  other than the card itself, is read from the card database by its id and
+  goes as `real_cards/<its name> [SET]` in the picture form ARN-017 names, with
+  no art crop. Only a Specialize card's combo pieces count, since other cards
+  use the component too. No deck line names them and they are in no count; a
+  face with no picture or no row is left out quietly (the card still plays).
+  `deck/arena_check.py` finds them, `arena/export.py` packs them.
+  _Verification:_ **AUTO**.
 - **DECK-011 — MUST:** Apply deck-construction checks only for explicitly
   verified format profiles. Current Brawl and Competitive Brawl MUST use exactly
   100 cards, singleton construction, and no sideboard; Commander/Commander 1v1

@@ -60,6 +60,13 @@ class ArenaSupport:
     ``printing_matters`` (and their faces), whose printing changes the card, so
     only a printing listed for them is taken. False, as an older Arena's rules
     leave it, means every card's printing must be one listed.
+
+    ``sideboard_users`` and ``companions`` (Arena spec 0215) hold the keys of
+    the cards Arena marks ``sideboard`` ``USES`` (a card that reaches outside
+    the game, or puts a card there: Burning Wish) and ``COMPANION``: a deck's
+    sideboard is kept only when its main deck holds the first or its sideboard
+    the second. Arena's own engine decides which cards those are; nothing here
+    reads rules text.
     """
 
     names: frozenset = frozenset()
@@ -68,10 +75,29 @@ class ArenaSupport:
     editions: object = field(default_factory=_empty_mapping)
     any_printing: bool = False
     printing_matters: frozenset = frozenset()
+    sideboard_users: frozenset = frozenset()
+    companions: frozenset = frozenset()
 
     @property
     def knows_printings(self):
         return bool(self.printings)
+
+
+@dataclass(frozen=True)
+class ArenaSideboard:
+    """The sideboard Arena takes (its spec 0215), as its rules' ``format.sideboard`` says.
+
+    Up to ``max_cards`` cards, a companion one of them, after the ``marker``
+    line; copies count with the main deck's when ``copies_with_main``. With
+    ``only_when_used`` Arena keeps it only when something in the deck uses it,
+    and otherwise answers ``left_out_note``.
+    """
+
+    max_cards: int
+    copies_with_main: bool = True
+    marker: str = "// Sideboard"
+    only_when_used: bool = True
+    left_out_note: str = "Sideboard left out: nothing in this deck uses it."
 
 
 @dataclass(frozen=True)
@@ -90,6 +116,8 @@ class ArenaFormat:
     more than one (``<Name> [SET-NUM]``); one that does not say takes one
     picture per name. ``crop_formats`` (Arena spec 0161) are the forms an art
     crop may take; an Arena that does not say takes JPEG crops.
+    ``sideboard`` (Arena spec 0215) is the sideboard Arena takes, or None for
+    an Arena that takes none (its rules say ``false``, or nothing).
     """
 
     min_cards: int
@@ -102,6 +130,7 @@ class ArenaFormat:
     art_crops: bool = False
     printing_pictures: bool = False
     crop_formats: frozenset = frozenset({"jpeg"})
+    sideboard: ArenaSideboard | None = None
 
 
 @dataclass(frozen=True)
@@ -187,6 +216,7 @@ def _support(cards, set_codes, editions, any_printing=False):
     printings = {}
     faces_of = {}
     matters = set()
+    sideboard = {"USES": set(), "COMPANION": set()}
     for card in cards:
         key = card_key(card["name"])
         if not key:
@@ -194,6 +224,8 @@ def _support(cards, set_codes, editions, any_printing=False):
         names.add(key)
         if card.get("printingMatters") is True:
             matters.add(key)
+        if card.get("sideboard") in sideboard:
+            sideboard[card["sideboard"]].add(key)
         # A card's own printings, never another card's: a face can share a
         # name with a card (Emeritus of Conflict turns over to Lightning Bolt).
         # In Arena's order, once each.
@@ -219,7 +251,9 @@ def _support(cards, set_codes, editions, any_printing=False):
     return ArenaSupport(
         names=frozenset(names), printings=MappingProxyType(printings),
         set_codes=MappingProxyType(codes), editions=MappingProxyType(table),
-        any_printing=any_printing, printing_matters=frozenset(matters))
+        any_printing=any_printing, printing_matters=frozenset(matters),
+        sideboard_users=frozenset(sideboard["USES"]),
+        companions=frozenset(sideboard["COMPANION"]))
 
 
 def _format(raw, cards):
@@ -238,7 +272,21 @@ def _format(raw, cards):
             normalize_card_name(name) for name in raw.get("unlimitedCopies") or ()),
         side_decks=MappingProxyType(sides),
         sections=MappingProxyType(sections),
+        sideboard=_sideboard(raw.get("sideboard")),
         **_pictures(raw.get("pictures")))
+
+
+def _sideboard(raw):
+    """The sideboard Arena takes, or None: ``false`` or nothing is an Arena before spec 0215."""
+    if not isinstance(raw, dict):
+        return None
+    defaults = ArenaSideboard(max_cards=0)
+    return ArenaSideboard(
+        max_cards=int(raw["maxCards"]),
+        copies_with_main=raw.get("copiesCountWithMain") is not False,
+        marker=str(raw.get("marker") or defaults.marker),
+        only_when_used=raw.get("onlyWhenUsed") is not False,
+        left_out_note=str(raw.get("leftOutNote") or defaults.left_out_note))
 
 
 def _pictures(raw):

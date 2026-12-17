@@ -164,27 +164,29 @@ def choose_printing(support, card, rows):
     return row, written, number
 
 
-def arena_export_deck(deck, support, printings_of):
-    """Return ``(deck to export, swaps)`` with every main-deck printing accepted.
+def arena_export_deck(deck, support, printings_of, boards=("main",)):
+    """Return ``(deck to export, swaps)`` with every printing of ``boards`` accepted.
 
     ``deck`` is not changed. When every printing is already accepted, or the
     rules list no printings, it is returned as it is, so such a deck exports
     exactly as before. ``printings_of(name)`` returns the Scryfall printings
-    of a stored card name and is asked at most once per name.
+    of a stored card name and is asked at most once per name. ``boards`` is
+    the main deck, and the sideboard when it is sent (Arena spec 0215); a
+    board not named is left out of a rebuilt deck.
     """
     if not support.knows_printings:
         return deck, ()
-    entries = list(deck.iter_entries("main"))
-    if all(printing_accepted(support, entry["card"]) for entry in entries):
+    entries = [(board, entry) for board in boards for entry in deck.iter_entries(board)]
+    if all(printing_accepted(support, entry["card"]) for _board, entry in entries):
         return deck, ()
 
     rows_by_name = {}
     swaps = []
     exported = Deck(name=deck.name, fmt=deck.fmt)
-    for entry in entries:
+    for board, entry in entries:
         card = entry["card"]
         if printing_accepted(support, card):
-            exported.add(card, "main", entry["qty"])
+            exported.add(card, board, entry["qty"])
             continue
         name = str(card.get("name") or "")
         if name not in rows_by_name:
@@ -203,7 +205,7 @@ def arena_export_deck(deck, support, printings_of):
             replacement = dict(row)
             replacement["set_code"] = to_set
             replacement["collector_number"] = to_number
-        exported.add(replacement, "main", entry["qty"])
+        exported.add(replacement, board, entry["qty"])
         swaps.append(ArenaPrintingSwap(
             name=front_face_name(name), from_set=_set_code(card).upper(),
             from_number=_collector(card), to_set=to_set.upper(),

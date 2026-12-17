@@ -117,9 +117,9 @@ def arena_check_rows(check):
             rows.append((OK, _plural(limits.total_cards, "card"),
                          f"Arena plays decks of {limits.min_cards} to "
                          f"{limits.max_cards} cards."))
+        in_side = dict(limits.sideboard_copies)
         over = [
-            (BAD, f"{name}: {copies} copies",
-             f"Arena allows {allowed} of a card. Take out {copies - allowed}.")
+            (BAD, f"{name}: {copies} copies", _copies_detail(name, copies, allowed, in_side))
             for name, copies, allowed in limits.over_copy_limit]
         rows.extend(_capped(over, "more cards over the copy limit"))
         if not over:
@@ -130,6 +130,11 @@ def arena_check_rows(check):
             word = _SIDE_DECK_WORDS.get(section, section.title())
             rows.append((BAD, f"{word} deck: {_plural(count, 'card')}",
                          f"Arena needs at least {least} {word}s, or none."))
+        if limits.sideboard_over:
+            rows.append((BAD, f"Sideboard: {_plural(limits.sideboard_cards, 'card')}",
+                         f"A sideboard can have at most {limits.max_sideboard} cards. "
+                         f"This one has {limits.sideboard_cards}. "
+                         f"Take out {limits.sideboard_over}."))
     unplayable = [
         (BAD, f"{name} doesn't play in Proxic Arena yet",
          "Arena doesn't have this card. Take it out to send the deck.")
@@ -148,14 +153,47 @@ def arena_check_rows(check):
     if check.swaps:
         rows.append((INFO, f"{_plural(len(check.swaps), 'card goes', 'cards go')} "
                      "in a printing Arena has", arena_swap_detail(check.swaps)))
-    if check.sideboard_count:
-        rows.append((INFO, "Sideboard stays here",
-                     f"Arena decks have no sideboard, so its "
-                     f"{_plural(check.sideboard_count, 'card')} aren't sent."))
+    rows.extend(arena_sideboard_rows(check))
     if check.parts.left_out:
         rows.append((INFO, f"Left out: {_named(check.parts.left_out)}",
                      "Emblems and art cards aren't part of a deck."))
     return rows
+
+
+def _copies_detail(name, copies, allowed, in_side):
+    """Why a card is over the copy limit, in Arena's words when the sideboard holds some."""
+    side = in_side.get(name, 0)
+    if not side:
+        return f"Arena allows {allowed} of a card. Take out {copies - allowed}."
+    return (f"Arena allows {allowed} of a card in the deck and sideboard together. "
+            f"This deck has {copies - side} in the deck and {side} in the sideboard. "
+            f"Take out {copies - allowed}.")
+
+
+def arena_sideboard_rows(check):
+    """The sideboard's row: sent and why, left out (Arena spec 0215), or staying here.
+
+    A deck with no sideboard says nothing of one. A sideboard too big is the
+    size row's (``arena_check_rows``), so a sent one that fits says it goes.
+    """
+    count = check.sideboard_count
+    if not count:
+        return []
+    if check.sideboard_sent:
+        limits = check.limits
+        if limits is not None and limits.sideboard_over:
+            return []
+        users = check.sideboard_users
+        why = (f", because {_named(list(users))} "
+               f"{'uses' if len(users) == 1 else 'use'} it" if users else "")
+        return [(OK, f"Sideboard: {_plural(count, 'card')}", f"Sent with the deck{why}.")]
+    if check.sideboard_left_out:
+        return [(INFO, check.rules.format.sideboard.left_out_note,
+                 f"Its {_plural(count, 'card')} stay here. A sideboard goes with the deck "
+                 "only when a card like Burning Wish or a companion uses it.")]
+    return [(INFO, "Sideboard stays here",
+             f"Your Proxic Arena takes no sideboard yet, so its "
+             f"{_plural(count, 'card')} aren't sent.")]
 
 
 def _capped(rows, more_noun):
@@ -298,6 +336,10 @@ def arena_sent_text(result, package):
     if package.missing_art:
         text += (f" No picture could be downloaded for "
                  f"{_plural(len(package.missing_art), 'card')}; Arena draws its own.")
+    if result.sideboard_cards:
+        text += f" Its sideboard of {_plural(result.sideboard_cards, 'card')} went too."
+    for note in result.notes:
+        text += f" {note}"
     return text
 
 
@@ -577,6 +619,7 @@ class ArenaExportWindow:
         detached = self.app._detached_deck_copy(deck)
         rules = self.rules
         printings_named = self.app.db.printings_named
+        cards_of = self.app.db.get_cards
 
         def done(outcome):
             self.checking = False
@@ -585,7 +628,7 @@ class ArenaExportWindow:
             if self.recheck_wanted:
                 self._recheck()
 
-        self._run("check", check_for_arena, done, detached, rules, printings_named)
+        self._run("check", check_for_arena, done, detached, rules, printings_named, cards_of)
 
     # -- sending ------------------------------------------------------------------
     def _send(self):
@@ -602,6 +645,10 @@ class ArenaExportWindow:
         cache_dir = os.path.join(image_root, "print_png")
         export_deck = check.export_deck
         tokens = check.parts.tokens
+        # Spec 0215: the sideboard goes only when something in the deck uses it.
+        sideboard = check.sideboard_sent
+        side_marker = check.rules.format.sideboard.marker if sideboard else ""
+        specialized = check.specialize_faces
         # What pictures Arena takes is its rules' to say: a WebP (spec 0147) or
         # the light JPEG, and art crops, from an Arena that takes them; PNGs
         # and no crops otherwise.
@@ -623,10 +670,11 @@ class ArenaExportWindow:
             def uploaded(sent, total):
                 progress.put(("send", sent, total))
 
-            text = deck_to_text(export_deck, include_side=False, tokens=tokens)
+            text = deck_to_text(export_deck, include_side=sideboard, tokens=tokens,
+                                side_marker=side_marker)
             package_job = ArenaExportJob.from_deck(
                 export_deck, text, cache_dir, token_cards=[card for card, _qty in tokens],
-                printings=printings)
+                printings=printings, sideboard=sideboard, specialized_cards=specialized)
             token = store.token()
             fingerprints = PictureFingerprints(os.path.join(image_root, FINGERPRINTS_FILE))
 
