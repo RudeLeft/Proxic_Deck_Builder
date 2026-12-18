@@ -19,6 +19,16 @@ and playability, the tokens its cards make.
 A Specialize card (Alchemy) turns into one of five other cards in a game, each
 its own Scryfall card linked from the base card as a ``combo_piece``; those
 are the deck's ``specialize_faces``, sent for their pictures (Arena spec 0207).
+A meld card's melded card (Brisela) is its own Scryfall card too, linked as a
+``meld_result``: the deck's ``meld_results``, sent the same way (Arena
+Decision 100).
+
+The Roles a deck's cards make go along on their own (Arena Decision 100):
+Scryfall prints them on sheets the database files as cards ("Wicked //
+Cursed"), which a player cannot find as tokens. Each card names its own
+sheet; the first card naming a Role picks that Role's sheet, and a sheet the
+player put in the deck wins over all. They are the deck's ``brought_tokens``,
+each Role a token card of its own.
 
 A deck Arena's import would refuse is ``blocked``: too few or too many cards,
 too many copies, a short side deck, too big a sideboard, or a card Arena cannot
@@ -36,7 +46,8 @@ from mtgdb.deck.arena_limits import ArenaDeckLimits, arena_deck_limits
 from mtgdb.deck.arena_printings import arena_export_deck
 from mtgdb.deck.arena_support import (
     ArenaRules, card_key, front_face_name, unsupported_deck_names)
-from mtgdb.deck.arena_tokens import ArenaDeckParts, split_for_arena, token_status
+from mtgdb.deck.arena_tokens import (
+    ArenaDeckParts, is_token_sheet, sheet_tokens, split_for_arena, token_status)
 from mtgdb.deck.model import Deck
 
 
@@ -62,6 +73,16 @@ class ArenaCheck:
     # The specialized cards of the deck's Specialize cards, as full card rows,
     # each sent for its picture (Arena spec 0207).
     specialize_faces: tuple = ()
+    # The melded cards of the deck's meld cards, as full card rows (Decision 100).
+    meld_results: tuple = ()
+    # Token sheets sent on their own for the Roles the deck's cards make,
+    # ``(card, 1)`` each, as the Tokens section takes them (Decision 100).
+    brought_tokens: tuple = ()
+
+    @property
+    def tokens(self):
+        """Every token card that goes: the deck's own, then those brought on their own."""
+        return tuple(self.parts.tokens) + tuple(self.brought_tokens)
 
     @property
     def sideboard_left_out(self):
@@ -126,6 +147,58 @@ def specialize_faces(deck, boards, cards_of):
     return tuple(row for row in cards_of(list(wanted)) or () if row)
 
 
+def _linked_ids(deck, boards, wanted):
+    """The ids of the cards ``deck``'s cards link to, in deck order: ``wanted(card, part)`` picks."""
+    found = {}
+    for board in boards:
+        for entry in deck.entries(board):
+            card = entry.get("card") or {}
+            for part in json_list(card.get("related_parts")):
+                if isinstance(part, dict) and part.get("id") and wanted(card, part):
+                    found.setdefault(str(part["id"]), None)
+    return list(found)
+
+
+def meld_results(deck, boards, cards_of):
+    """The melded cards of ``deck``'s meld cards, one row per name, in deck order."""
+    if cards_of is None:
+        return ()
+    ids = _linked_ids(deck, boards, lambda _card, part: part.get("component") == "meld_result")
+    named = {}
+    for row in (cards_of(ids) if ids else ()) or ():
+        if row:
+            named.setdefault(front_face_name(row.get("name")).casefold(), row)
+    return tuple(named.values())
+
+
+def brought_token_sheets(deck, boards, cards_of, held):
+    """The Roles the deck's cards make, each a token card ``(card, 1)``, none it already holds.
+
+    Only a sheet the database files as a card (``is_token_sheet``) is brought:
+    an ordinary token is the player's to add. Each Role goes alone, under its
+    own name, cut from the first sheet that carries it (``sheet_tokens``: the
+    second Role on a sheet is marked ``upside_down``). ``held`` are the deck's
+    own token cards, ``(card, quantity)``; a name one of them covers stays theirs.
+    """
+    if cards_of is None:
+        return ()
+    ids = _linked_ids(deck, boards, lambda _card, part: (
+        part.get("component") == "token" and " // " in str(part.get("name") or "")))
+    taken = set()
+    for card, _quantity in held:
+        taken.update(name.strip().casefold() for name in str(card.get("name") or "").split(" // "))
+    brought = []
+    for row in (cards_of(ids) if ids else ()) or ():
+        if not row or not is_token_sheet(row):
+            continue
+        for token, quantity in sheet_tokens([(row, 1)]):
+            key = str(token.get("name") or "").casefold()
+            if key and key not in taken:
+                taken.add(key)
+                brought.append((token, quantity))
+    return tuple(brought)
+
+
 def check_for_arena(deck, rules, printings_of, cards_of=None):
     """Return the ``ArenaCheck`` of a detached ``deck`` under ``rules``.
 
@@ -147,10 +220,12 @@ def check_for_arena(deck, rules, printings_of, cards_of=None):
         cards, rules.support.names, boards=boards))
     export_deck, swaps = arena_export_deck(
         cards, rules.support, printings_of, boards=boards)
-    held, missing = token_status(deck, boards)
+    brought = brought_token_sheets(cards, boards, cards_of, parts.tokens)
+    held, missing = token_status(deck, boards, brought)
     return ArenaCheck(
         rules=rules, parts=parts, export_deck=export_deck, swaps=tuple(swaps),
         limits=limits, unsupported=unsupported, held_tokens=held,
         missing_tokens=missing, sideboard_count=cards.total("side"),
         sideboard_sent=sent, sideboard_users=users,
-        specialize_faces=specialize_faces(cards, boards, cards_of))
+        specialize_faces=specialize_faces(cards, boards, cards_of),
+        meld_results=meld_results(cards, boards, cards_of), brought_tokens=brought)

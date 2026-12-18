@@ -41,10 +41,11 @@ from mtgdb.arena.export import (
 )
 from mtgdb.arena.pictures import (
     CROP_DIRECTORY, FINGERPRINTS_FILE, PictureFingerprints, crop_preparer,
-    ensure_art_crop, picture_preparer,
+    ensure_art_crop, picture_preparer, turned_png,
 )
 from mtgdb.deck.arena_check import check_for_arena
 from mtgdb.deck.arena_support import rules_from_document
+from mtgdb.deck.arena_tokens import sheet_tokens
 from mtgdb.deck.file_jobs import submit_deck_file_job
 from mtgdb.deck.io import deck_to_text
 from mtgdb.printing.service import back_faces, ensure_face_png, ensure_png
@@ -644,11 +645,14 @@ class ArenaExportWindow:
         image_root = self.app.image_cache_dir
         cache_dir = os.path.join(image_root, "print_png")
         export_deck = check.export_deck
-        tokens = check.parts.tokens
+        # The deck's token cards and the Roles its cards make, each Role on
+        # its own (Decision 100).
+        tokens = sheet_tokens(check.tokens)
         # Spec 0215: the sideboard goes only when something in the deck uses it.
         sideboard = check.sideboard_sent
         side_marker = check.rules.format.sideboard.marker if sideboard else ""
-        specialized = check.specialize_faces
+        # The cards the deck's cards become: Specialize (0207), meld (Decision 100).
+        becomes = tuple(check.specialize_faces) + tuple(check.meld_results)
         # What pictures Arena takes is its rules' to say: a WebP (spec 0147) or
         # the light JPEG, and art crops, from an Arena that takes them; PNGs
         # and no crops otherwise.
@@ -674,7 +678,7 @@ class ArenaExportWindow:
                                 side_marker=side_marker)
             package_job = ArenaExportJob.from_deck(
                 export_deck, text, cache_dir, token_cards=[card for card, _qty in tokens],
-                printings=printings, sideboard=sideboard, specialized_cards=specialized)
+                printings=printings, sideboard=sideboard, becomes_cards=becomes)
             token = store.token()
             fingerprints = PictureFingerprints(os.path.join(image_root, FINGERPRINTS_FILE))
 
@@ -692,7 +696,7 @@ class ArenaExportWindow:
                     prepare_picture=prepare,
                     ensure_crop=(lambda card, face: _crop_as(prepare_crop, ensure_art_crop(
                         card, face, crop_dir, cancel_event=cancel_event))) if crops else None,
-                    fingerprint=fingerprints)
+                    fingerprint=fingerprints, turn_picture=turned_png)
 
             def send(package):
                 # The name typed here names the Arena copy only; the deck here keeps its own.

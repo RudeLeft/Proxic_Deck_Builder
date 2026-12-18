@@ -36,14 +36,18 @@ A deck's sideboard goes too when Arena keeps it (Arena spec 0215: something
 in the deck uses it), after the decklist's ``// Sideboard`` line, and its cards
 bring their pictures exactly as the main deck's do.
 
-A Specialize card (Arena spec 0207) brings a picture of each card it can turn
-into, filed under that card's own name in the same shape (`Skanos, White
-Dragon Vassal [HBG]`), with no art crop: no deck line names those cards, and
-Arena keys their pictures by name.
+A card that becomes another card in a game brings that card's picture, filed
+under its own name in the same shape, with no art crop: a Specialize card each
+card it can turn into (Arena spec 0207, `Skanos, White Dragon Vassal [HBG]`),
+a meld card its melded card (Arena Decision 100, `Brisela, Voice of
+Nightmares [EMN]`). No deck line names those cards, and Arena keys their
+pictures by name.
 
 The decklist's Tokens section lists the token cards the deck holds, and each
 brings its picture the same way: in a game, Arena dresses a token in the
-picture of the same name (ARN-013).
+picture of the same name (ARN-013). A Role comes off a sheet of two
+(`Wicked // Cursed`); the one printed upside down (`upside_down`) goes as the
+sheet turned the right way up for it, with no art crop.
 
 Arena keeps every picture it has been sent. Before packing, the caller may ask
 it which of this deck's pictures the player's decks already hold
@@ -96,9 +100,10 @@ _ILLEGAL_FILENAME_CHARACTERS = '<>:"/\\|?*'
 # A build unit that is another printing of a name (Arena spec 0053): neither a
 # card's own picture nor a token's, and never reported as missing art.
 PRINTING = "printing"
-# A build unit that is a card a Specialize card turns into (Arena spec 0207):
-# filed by its own name, with no art crop, never reported as missing art.
-SPECIALIZED = "specialized"
+# A build unit that is a card a deck card becomes (a Specialize card's
+# specialized card, spec 0207; a meld card's melded card, Decision 100): filed
+# by its own name, with no art crop, never reported as missing art.
+BECOMES = "becomes"
 
 
 @dataclass(frozen=True)
@@ -107,8 +112,8 @@ class ArenaExportJob:
 
     ``cards`` are the distinct cards that bring a picture (the main deck's,
     and the sideboard's when it is sent); ``token_cards`` the token cards of
-    the decklist's Tokens section; ``specialized_cards`` the cards the deck's
-    Specialize cards turn into.
+    the decklist's Tokens section; ``becomes_cards`` the cards the deck's
+    cards become in a game (Specialize, meld).
     """
 
     deck_name: str
@@ -118,11 +123,11 @@ class ArenaExportJob:
     token_cards: tuple[dict, ...] = ()
     # The other printings of names held in more than one (Arena spec 0053).
     printing_cards: tuple[dict, ...] = ()
-    specialized_cards: tuple[dict, ...] = ()
+    becomes_cards: tuple[dict, ...] = ()
 
     @classmethod
     def from_deck(cls, deck, deck_text, cache_dir, token_cards=(), printings=False,
-                  sideboard=False, specialized_cards=()):
+                  sideboard=False, becomes_cards=()):
         boards = ("main", "side") if sideboard else ("main",)
         return cls(
             deck_name=str(getattr(deck, "name", "Deck") or "Deck"),
@@ -132,7 +137,7 @@ class ArenaExportJob:
             token_cards=tuple(copy.deepcopy(list(token_cards))),
             printing_cards=tuple(copy.deepcopy(
                 other_printing_cards(deck, boards) if printings else [])),
-            specialized_cards=tuple(copy.deepcopy(list(specialized_cards))))
+            becomes_cards=tuple(copy.deepcopy(list(becomes_cards))))
 
 
 @dataclass(frozen=True)
@@ -153,8 +158,8 @@ class ArenaPackage:
     token_pictures: int = 0
     # Art crops sent or named with the pictures (Arena spec 0051).
     crop_count: int = 0
-    # Of ``image_count``, the cards Specialize cards turn into (Arena spec 0207).
-    specialized_pictures: int = 0
+    # Of ``image_count``, the cards deck cards become (Specialize, meld).
+    becomes_pictures: int = 0
 
 
 def front_face_name(name):
@@ -311,7 +316,7 @@ def _sent_name(member_name, path):
 def build_package(
         job, ensure_image, progress_cb=None, cancel_event=None,
         back_faces_of=None, ensure_face=None, known_pictures=None,
-        prepare_picture=None, ensure_crop=None, fingerprint=None):
+        prepare_picture=None, ensure_crop=None, fingerprint=None, turn_picture=None):
     """Download each picture, ask which Arena holds, then pack the rest.
 
     `ensure_image` is injected rather than imported so this module states what
@@ -329,13 +334,15 @@ def build_package(
     What Arena's deck rules ask for is injected too (`arena/pictures.py`):
     `prepare_picture(path)` turns a PNG into the file to send (the light
     JPEG), `ensure_crop(card, face_index)` returns a picture's art crop or
-    None, and `fingerprint(path)` its SHA-256. Each is optional; without them
-    the PNGs go as they are, with no crops. Every download is told about
+    None, `fingerprint(path)` its SHA-256, and `turn_picture(path)` the PNG
+    turned upside down, for a Role printed upside down on its sheet. Each is
+    optional; without them the PNGs go as they are, with no crops, and an
+    upside-down Role goes as printed. Every download is told about
     `cancel_event`, so Cancel stops a picture mid-download.
     """
     # One unit per image: each card's front, then its back faces, then each
-    # other printing (Arena spec 0053), then each card a Specialize card turns
-    # into (spec 0207), then each token card. A back face is filed under its
+    # other printing (Arena spec 0053), then each card a deck card becomes
+    # (spec 0207, Decision 100), then each token card. A back face is filed under its
     # own name but carries the front's set code.
     units = []
     for card in job.cards:
@@ -346,8 +353,8 @@ def build_package(
                     "name": face_name, "set_code": card.get("set_code")}, False))
     for card in job.printing_cards:
         units.append((card, None, card, PRINTING))
-    for card in job.specialized_cards:
-        units.append((card, None, card, SPECIALIZED))
+    for card in job.becomes_cards:
+        units.append((card, None, card, BECOMES))
     for token in job.token_cards:
         units.append((token, None, token, True))
     total = len(units)
@@ -355,7 +362,7 @@ def build_package(
     missing = []
     back_faces = 0
     token_pictures = 0
-    specialized = 0
+    becomes = 0
     crops = 0
     for index, (card, face_index, art_card, is_token) in enumerate(units, 1):
         check_cancel(
@@ -371,6 +378,9 @@ def build_package(
                     ensure_image(card, job.cache_dir, cancel_event=cancel_event)
                     if face_index is None
                     else ensure_face(card, face_index, job.cache_dir, cancel_event=cancel_event))
+                turned = bool(art_card.get("upside_down"))
+                if path and turned and turn_picture:
+                    path = turn_picture(path)
                 if path and prepare_picture:
                     path = prepare_picture(path)
             except JobCancelled:
@@ -387,9 +397,9 @@ def build_package(
                     back_faces += 1
                 if is_token is True:
                     token_pictures += 1
-                if is_token is SPECIALIZED:
-                    specialized += 1
-                crop = (None if is_token is SPECIALIZED
+                if is_token is BECOMES:
+                    becomes += 1
+                crop = (None if is_token is BECOMES or art_card.get("upside_down")
                         else _crop_for(ensure_crop, card, face_index, cancel_event))
                 if crop:
                     image_paths[f"{CROP_DIRECTORY}/{_sent_name(member_name, crop)}"] = crop
@@ -426,7 +436,7 @@ def build_package(
         held_count=sum(1 for member in held if member.startswith(f"{REAL_ART_DIRECTORY}/")),
         missing_art=tuple(missing),
         back_face_count=back_faces, token_pictures=token_pictures, crop_count=crops,
-        specialized_pictures=specialized)
+        becomes_pictures=becomes)
 
 
 def _same_name(member, filed):

@@ -6,6 +6,7 @@ import copy
 from dataclasses import dataclass
 import logging
 import os
+import urllib.parse
 
 from mtgdb.core.background_jobs import (
     GenerationalWorker, JobCancelled, check_cancel,
@@ -177,24 +178,58 @@ def _valid_png(path):
         return False
 
 
+def _image_version(url):
+    """When Scryfall last changed the image at ``url``, as its ``?<seconds>`` stamp, or None."""
+    query = urllib.parse.urlsplit(str(url or "")).query
+    return int(query) if query.isdigit() else None
+
+
+def _outdated(path, url):
+    """True when Scryfall changed the image after ``path`` was downloaded.
+
+    Scryfall stamps every image address with the time the image last changed,
+    so a file older than the stamp holds an older image: often the "coming
+    soon" placeholder a new card has before its real picture (Arena Decision
+    100). An address with no stamp never makes a file outdated.
+    """
+    version = _image_version(url)
+    try:
+        return version is not None and os.path.getmtime(path) < version
+    except OSError:
+        return False
+
+
 def _download_png(url, path, name, http=net, cancel_event=None):
     """Return a validated high-resolution PNG at ``path``, replacing corrupt data.
 
     Downloads ``url`` (one card face or single image) to ``path`` and validates
     it. A path already holding a valid PNG is reused so repeated copies -- and
-    both faces of a double-faced card -- download at most once each.
+    both faces of a double-faced card -- download at most once each, unless
+    Scryfall has changed the image since (``_outdated``): then it is
+    downloaded again, and the old file kept if that download fails.
     """
     _check_cancel(cancel_event)
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
 
     if os.path.exists(path):
         if _valid_png(path):
-            return path
+            if not _outdated(path, url):
+                return path
+            try:
+                return _fetch_png(url, path, name, http, cancel_event)
+            except JobCancelled:
+                raise
+            except Exception:
+                return path
         try:
             os.remove(path)
         except OSError:
             pass
+    return _fetch_png(url, path, name, http, cancel_event)
 
+
+def _fetch_png(url, path, name, http, cancel_event):
+    """Download ``url`` to ``path`` through a temporary file, validated before it replaces anything."""
     if not url:
         raise ValueError(
             f"No high-resolution PNG is available for {name}")

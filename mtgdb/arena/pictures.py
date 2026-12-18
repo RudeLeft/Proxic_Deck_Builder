@@ -119,6 +119,32 @@ def _made_once(png_path, folder, extension, kind, **options):
     return target
 
 
+def turned_png(png_path):
+    """The PNG turned upside down, beside it, made once: remade only when the PNG is newer.
+
+    A Role printed upside down on its sheet (the Cursed half of `Wicked //
+    Cursed`) is sent as the sheet turned to read the right way up for it
+    (Arena Decision 100).
+    """
+    stem, extension = os.path.splitext(png_path)
+    target = f"{stem} (turned){extension}"
+    try:
+        if os.path.getmtime(target) >= os.path.getmtime(png_path):
+            return target
+    except OSError:
+        pass
+    partial = f"{target}.part"
+    with Image.open(png_path) as image:
+        turned = image.rotate(180)
+    try:
+        turned.save(partial, "PNG")
+        os.replace(partial, target)
+    finally:
+        if os.path.exists(partial):
+            os.remove(partial)
+    return target
+
+
 def art_crop_url(card, face_index=None):
     """Scryfall's art crop for a card's front (``face_index`` None) or one of its faces."""
     if face_index is None:

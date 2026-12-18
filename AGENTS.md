@@ -1426,10 +1426,21 @@ every feature together and is exempt.
   the copy limit and never checked as cards. An emblem or art card is neither a
   card nor a token picture and is left out, and the window says so. Which
   entries are which is the card database's own `content_kind`, never a second
-  reading of the type line; `deck/arena_tokens.py`'s `split_for_arena` divides a
-  snapshot before anything else reads it, and `deck/io.py` writes the section.
-  The saved deck keeps them; `Save Deck As` and JSON export are unchanged.
-  _Verification:_ **AUTO**.
+  reading of the type line -- with one exception: a token sheet Scryfall prints
+  as one flip card (the Roles, `Wicked // Cursed`), whose every face's type line
+  says Token, is a token card (`is_token_sheet`), since its layout cannot say
+  so. Such a sheet goes as one token line and picture per Role, under the
+  Role's own name as Arena's game names it (`Wicked`, `Cursed`), the second
+  Role, printed upside down, as the sheet turned to read the right way up and
+  with no art crop (Arena Decision 100, owner 2026-12-17). The Roles the sent
+  cards make (a `related_parts` token entry naming a sheet) MUST go on their
+  own, each from the sheet of the first card in deck order naming it, unless a
+  sheet the player put in the deck already carries that Role; an ordinary
+  token stays the player's to add (ARN-010). `deck/arena_tokens.py`'s
+  `split_for_arena` divides a snapshot before anything else reads it,
+  `deck/arena_check.py` finds the Roles to bring, and `deck/io.py` writes the
+  section. The saved deck keeps its tokens; `Save Deck As` and JSON export are
+  unchanged. _Verification:_ **AUTO**.
 - **ARN-014 — MUST:** Send a deck straight to the player's Deck Depot, with no
   file saved anywhere: no file dialog, no zip on disk, and no zip option in any
   menu (owner decisions S1, S6, 2026-10-27). The deck's name on Arena starts as
@@ -1496,7 +1507,10 @@ every feature together and is exempt.
   crop, named as the JPEG would be; rules that do not say take JPEG crops.
   Every picture download MUST hear Cancel, mid-transfer included, and a
   picture's SHA-256 MUST be remembered by file, size and time for the next
-  send. `arena/pictures.py` owns the forms, `arena/export.py` what is packed.
+  send. A saved picture older than the time stamp on Scryfall's address for it
+  (`?<seconds>`, when Scryfall last changed the image -- a placeholder replaced
+  by the real picture) MUST be downloaded again on the next use, keeping the
+  saved one if that download fails (Arena Decision 100, owner 2026-12-17). `arena/pictures.py` owns the forms, `arena/export.py` what is packed.
   _Verification:_ **AUTO**.
 - **ARN-018 — MUST:** Give each printing of a card its own picture on an Arena
   that takes them (Arena spec 0053, owner 2026-11-03): when the rules'
@@ -1508,9 +1522,11 @@ every feature together and is exempt.
   printing adds nothing; a missing printing picture is not missing art (the
   line wears its name's). Rules that do not say mean one picture per name.
   `arena/export.py` owns it. _Verification:_ **AUTO**.
-- **ARN-019 — MUST:** Send a picture of each card a Specialize card turns into
-  (Arena spec 0207, owner 2026-12-16), so a specialized card wears its own
-  picture in a game instead of a name: for each card sent whose keywords hold
+- **ARN-019 — MUST:** Send a picture of each card a sent card becomes in a game,
+  so it wears its own picture instead of a name. A meld card's melded card (its
+  `related_parts` entry whose component is `meld_result`, Brisela) goes once per
+  name, read and filed as below (Arena Decision 100, owner 2026-12-17). For
+  Specialize (Arena spec 0207, owner 2026-12-16): for each card sent whose keywords hold
   Specialize, every `related_parts` entry whose component is `combo_piece`,
   other than the card itself, is read from the card database by its id and
   goes as `real_cards/<its name> [SET]` in the picture form ARN-017 names, with
@@ -1890,8 +1906,9 @@ every feature together and is exempt.
   mainboard before sideboard, quantity expansion intact, and every available
   exact printing ID preserved. _Verification:_ **AUTO**.
 - **PRN-006 — MUST:** Use `core/cache_names.py` for print PNG paths, validate
-  cached/downloaded PNGs, replace corrupt files, and keep separate files per
-  exact printing. _Verification:_ **AUTO**.
+  cached/downloaded PNGs, replace corrupt files, download again a file older
+  than Scryfall's image stamp (ARN-017), and keep separate files per exact
+  printing. _Verification:_ **AUTO**.
 - **PRN-007 — MUST:** Permit one print worker, tag events by generation, coalesce
   progress before Tk, and deliver terminal success/failure/cancel through the
   controller queue. _Verification:_ **AUTO**.

@@ -101,7 +101,7 @@ def _package(deck, cache, tokens=(), **options):
     job = ArenaExportJob.from_deck(
         deck, parts_text, cache, token_cards=[card for card, _qty in tokens],
         printings=options.pop("printings", False), sideboard=sideboard,
-        specialized_cards=options.pop("specialized", ()))
+        becomes_cards=options.pop("becomes", ()))
     return build_package(job, options.pop("ensure", _stub_downloader()), **options)
 
 
@@ -1219,7 +1219,7 @@ _SPECIALIZE_FACES = (
 
 def _specialize_check():
     """ARN-019: a Specialize card brings a picture of each card it turns into, no crop."""
-    from mtgdb.arena.export import SPECIALIZED  # noqa: F401 (the unit kind exists)
+    from mtgdb.arena.export import BECOMES  # noqa: F401 (the unit kind exists)
     rules = rules_from_document({**_RULES_DOCUMENT, "cards": _RULES_DOCUMENT["cards"] + [
         {"name": "Skanos, Dragon Vassal", "faces": ["Skanos, Dragon Vassal"],
          "printings": ["HBG 18"]}],
@@ -1264,9 +1264,9 @@ def _specialize_check():
 
     with tempfile.TemporaryDirectory() as directory:
         package = _package(check.export_deck, pathlib.Path(directory),
-                           specialized=check.specialize_faces, ensure_crop=crop)
+                           becomes=check.specialize_faces, ensure_crop=crop)
         missing = _package(check.export_deck, pathlib.Path(directory),
-                           specialized=[dict(rows["id-w"], image_png=None)])
+                           becomes=[dict(rows["id-w"], image_png=None)])
     members = _members(package)
     decklist = members["Skanos.txt"].decode("utf-8")
     faces = sorted(f"{REAL_ART_DIRECTORY}/{name} [HBG].png" for _l, name in _SPECIALIZE_FACES)
@@ -1279,7 +1279,7 @@ def _specialize_check():
         # No crop for a specialized card; the base card keeps its own.
         and "art_crops/Skanos, Dragon Vassal [HBG].jpg" in members
         and not any(name.startswith("art_crops/Skanos, White") for name in members)
-        and package.specialized_pictures == 5 and package.missing_art == ()
+        and package.becomes_pictures == 5 and package.missing_art == ()
         and package.image_count == 3 + 5
         # Arena's name rule gives each face its own key; no deck line names one.
         and {_arena_index_key(face) for face in faces} == {
@@ -1289,7 +1289,233 @@ def _specialize_check():
         and plain_check.specialize_faces == () and len(asked) == 1
         and check_for_arena(holding, rules, lambda _n: []).specialize_faces == ()
         # A face with no picture is left out quietly: the card still plays.
-        and missing.missing_art == () and missing.specialized_pictures == 0)
+        and missing.missing_art == () and missing.becomes_pictures == 0)
+
+
+_ROLE_TYPE = "Token Enchantment — Aura Role // Token Enchantment — Aura Role"
+
+
+def _role_sheet(identifier, name, set_code, number):
+    sheet = _card(identifier, name, set_code, number=number, type_line=_ROLE_TYPE)
+    sheet["content_kind"] = "card"  # Scryfall's flip layout: the database files it as a card
+    return sheet
+
+
+def _makes(card, *parts):
+    card["related_parts"] = json.dumps([
+        {"component": "token", "id": identifier, "name": name, "type_line": type_line}
+        for identifier, name, type_line in parts])
+    return card
+
+
+def _roles_check():
+    """ARN-010, ARN-013: the Roles a deck's cards make go on their own, each under its name."""
+    from mtgdb.arena.pictures import turned_png
+    from mtgdb.deck.arena_tokens import is_token_sheet, sheet_tokens
+    rules = rules_from_document({**_RULES_DOCUMENT, "cards": _RULES_DOCUMENT["cards"] + [
+        {"name": "A Maker", "faces": ["A Maker"], "printings": ["TST 11"]},
+        {"name": "B Maker", "faces": ["B Maker"], "printings": ["TST 12"]},
+        {"name": "Charming Scoundrel", "faces": ["Charming Scoundrel"], "printings": ["TST 10"]}]})
+    sheets = {
+        "wc": _role_sheet("wc", "Wicked // Cursed", "twoe", "17"),
+        "wc-list": _role_sheet("wc-list", "Wicked // Cursed", "plst", "TWOE-17"),
+        "ms": _role_sheet("ms", "Monster // Sorcerer", "twoe", "15"),
+        "mv": _role_sheet("mv", "Monster // Virtuous", "twoc", "1"),
+    }
+    asked = []
+
+    def cards_of(ids):
+        asked.append(list(ids))
+        return [sheets.get(identifier) for identifier in ids]
+
+    forest = _card("fo", "Forest", number="1", type_line="Basic Land — Forest")
+    scoundrel = _makes(_card("cs", "Charming Scoundrel", number="10", type_line="Creature"),
+                       ("wc", "Wicked // Cursed", _ROLE_TYPE),
+                       ("tr", "Treasure", "Token Artifact — Treasure"))
+    first = _makes(_card("am", "A Maker", number="11", type_line="Creature"),
+                   ("ms", "Monster // Sorcerer", _ROLE_TYPE))
+    second = _makes(_card("bm", "B Maker", number="12", type_line="Creature"),
+                    ("mv", "Monster // Virtuous", _ROLE_TYPE))
+    deck = Deck("Roles", "modern")
+    deck.add(forest, "main", 57)
+    deck.add(scoundrel, "main", 1)
+    deck.add(first, "main", 1)
+    deck.add(second, "main", 1)
+    check = check_for_arena(deck, rules, lambda _n: [], cards_of)
+    brought = [(card["name"], card["set_code"], bool(card.get("upside_down")), quantity)
+               for card, quantity in check.brought_tokens]
+    # A sheet the player put in the deck wins, and is a token: not one of the 60.
+    chosen = Deck("Chosen", "modern")
+    chosen.add(forest, "main", 59)
+    chosen.add(scoundrel, "main", 1)
+    chosen.add(sheets["wc-list"], "main", 1)
+    chosen_check = check_for_arena(chosen, rules, lambda _n: [], cards_of)
+    unread = check_for_arena(deck, rules, lambda _n: [])
+    turned = []
+
+    def turn(path):
+        turned.append(pathlib.Path(path).name)
+        out = pathlib.Path(path).with_name("turned-" + pathlib.Path(path).name)
+        out.write_bytes(b"turned")
+        return str(out)
+
+    def crop(card, face_index):
+        path = pathlib.Path(tempfile.gettempdir()) / f"crop-{card['id']}-{card['name']}.jpg"
+        path.write_bytes(b"\xff\xd8\xff" + card["id"].encode())
+        return str(path)
+
+    tokens = sheet_tokens(check.tokens)
+    with tempfile.TemporaryDirectory() as directory:
+        package = _package(check.export_deck, pathlib.Path(directory), tokens=tokens,
+                           turn_picture=turn, ensure_crop=crop)
+        members = _members(package)
+        cursed = members.get(f"{REAL_ART_DIRECTORY}/Cursed [TWOE].png")
+        # The turned picture itself: the sheet upside down, made once.
+        from PIL import Image
+        png = pathlib.Path(directory) / "sheet.png"
+        sheet = Image.new("RGB", (2, 1))
+        sheet.putpixel((0, 0), (255, 0, 0))
+        sheet.save(png)
+        made = turned_png(str(png))
+        with Image.open(made) as picture:
+            corner = picture.getpixel((1, 0))
+        made_again = turned_png(str(png))
+    decklist = members["Roles.txt"].decode("utf-8").splitlines()
+    tokens_at = decklist.index("// Tokens")
+    return (
+        is_token_sheet(sheets["wc"]) and not is_token_sheet(
+            _card("fi", "Fire // Ice", type_line="Instant // Instant"))
+        and not is_token_sheet(_card("tr", "Treasure", type_line="Token Artifact — Treasure"))
+        # Each Role once, from the first sheet carrying it in deck order (A Maker's
+        # Monster, not B Maker's); the upside-down one marked.
+        and brought == [("Monster", "twoe", False, 1), ("Sorcerer", "twoe", True, 1),
+                        ("Virtuous", "twoc", True, 1), ("Wicked", "twoe", False, 1),
+                        ("Cursed", "twoe", True, 1)]
+        and not check.blocked and check.limits.total_cards == 60
+        # The Roles are held now; an ordinary token is still the player's to add.
+        and [token.name for token in check.missing_tokens] == ["Treasure"]
+        and "Wicked // Cursed" in [token.name for token in check.held_tokens]
+        # The player's own sheet wins, and only sheets are asked for, never ordinary tokens.
+        and [card["name"] for card, _q in chosen_check.parts.tokens] == ["Wicked // Cursed"]
+        and chosen_check.brought_tokens == () and chosen_check.limits.total_cards == 60
+        and [card["set_code"] for card, _q in sheet_tokens(chosen_check.tokens)] == ["plst", "plst"]
+        and all("tr" not in ids for ids in asked)
+        # With no card reader nothing is brought, and the Role is missing as before.
+        and unread.brought_tokens == ()
+        and "Wicked // Cursed" in [token.name for token in unread.missing_tokens]
+        # Each Role is its own token line and picture; the upside-down ones turned, no crop.
+        and decklist[tokens_at + 1:] == [
+            "1 Monster [TWOE:15]", "1 Sorcerer [TWOE:15]", "1 Virtuous [TWOC:1]",
+            "1 Wicked [TWOE:17]", "1 Cursed [TWOE:17]"]
+        and cursed == b"turned"
+        # Only the three upside-down Roles were turned (the stub files a sheet by its id).
+        and sorted(turned) == ["ms.png", "mv.png", "wc.png"]
+        and "art_crops/Wicked [TWOE].jpg" in members
+        and not any(name.startswith(("art_crops/Cursed", "art_crops/Sorcerer",
+                                     "art_crops/Virtuous")) for name in members)
+        and package.token_pictures == 5
+        and corner == (255, 0, 0) and made_again == made)
+
+
+def _meld_check():
+    """ARN-019: a meld card brings its melded card's picture, once, with no crop."""
+    brisela = _card("br", "Brisela, Voice of Nightmares", "emn", number="15b",
+                    type_line="Legendary Creature — Eldrazi Angel")
+    rows = {"br": brisela}
+    gisela = _card("gi", "Gisela, the Broken Blade", "emn", number="28",
+                   type_line="Legendary Creature — Angel Horror")
+    bruna = _card("bu", "Bruna, the Fading Light", "emn", number="15a",
+                  type_line="Legendary Creature — Angel Horror")
+    for card in (gisela, bruna):
+        card["related_parts"] = json.dumps([
+            {"component": "meld_result", "id": "br", "name": "Brisela, Voice of Nightmares"},
+            {"component": "meld_part", "id": "gi", "name": "Gisela, the Broken Blade"},
+            {"component": "combo_piece", "id": "chk", "name": "Eldritch Moon Checklist"}])
+    deck = Deck("Meld", "modern")
+    deck.add(_card("fo", "Forest", number="1", type_line="Basic Land — Forest"), "main", 58)
+    deck.add(gisela, "main", 1)
+    deck.add(bruna, "main", 1)
+    check = check_for_arena(deck, rules_from_document(_RULES_DOCUMENT), lambda _n: [],
+                            lambda ids: [rows.get(identifier) for identifier in ids])
+
+    def crop(card, face_index):
+        path = pathlib.Path(tempfile.gettempdir()) / f"crop-{card['id']}.jpg"
+        path.write_bytes(b"\xff\xd8\xff")
+        return str(path)
+
+    with tempfile.TemporaryDirectory() as directory:
+        package = _package(check.export_deck, pathlib.Path(directory),
+                           becomes=check.meld_results, ensure_crop=crop)
+    members = _members(package)
+    return (
+        [row["name"] for row in check.meld_results] == ["Brisela, Voice of Nightmares"]
+        and check.specialize_faces == ()
+        and f"{REAL_ART_DIRECTORY}/Brisela, Voice of Nightmares [EMN].png" in members
+        and "art_crops/Brisela, Voice of Nightmares [EMN].jpg" not in members
+        and package.becomes_pictures == 1
+        and "Brisela" not in members["Meld.txt"].decode("utf-8"))
+
+
+def _placeholder_refresh_check():
+    """ARN-017, PRN-006: a picture Scryfall changed since it was saved is downloaded again."""
+    from mtgdb.core.background_jobs import JobCancelled
+    from mtgdb.printing.service import download_validated_image
+    from PIL import Image
+
+    class Http:
+        def __init__(self, fail=False):
+            self.calls, self.fail = [], fail
+
+        def download(self, url, path, progress_cb=None):
+            self.calls.append(url)
+            if self.fail:
+                raise OSError("offline")
+            if progress_cb:
+                progress_cb(1, 1)
+            Image.new("RGB", (1, 1), (0, 255, 0)).save(path, "PNG")
+
+    with tempfile.TemporaryDirectory() as directory:
+        path = pathlib.Path(directory) / "card.png"
+
+        def placeholder(age):
+            Image.new("RGB", (1, 1), (9, 9, 9)).save(path, "PNG")
+            os.utime(path, (age, age))
+
+        def colour():
+            with Image.open(path) as image:
+                return image.getpixel((0, 0))
+
+        placeholder(1_000)
+        newer = Http()
+        download_validated_image("https://x/card.png?2000", str(path), "Card", http=newer)
+        refreshed = colour()
+        kept = Http()
+        download_validated_image("https://x/card.png?2000", str(path), "Card", http=kept)
+        placeholder(3_000)
+        older = Http()
+        download_validated_image("https://x/card.png?2000", str(path), "Card", http=older)
+        unstamped = Http()
+        download_validated_image("https://x/card.png", str(path), "Card", http=unstamped)
+        placeholder(1_000)
+        offline = Http(fail=True)
+        offline_path = download_validated_image(
+            "https://x/card.png?2000", str(path), "Card", http=offline)
+        stopped = threading.Event()
+        stopped.set()
+        try:
+            download_validated_image("https://x/card.png?2000", str(path), "Card",
+                                     http=Http(), cancel_event=stopped)
+            cancelled = False
+        except JobCancelled:
+            cancelled = True
+        offline_colour = colour()
+    return (
+        newer.calls == ["https://x/card.png?2000"] and refreshed == (0, 255, 0)
+        # Downloaded after the stamp: kept, as before.
+        and kept.calls == [] and older.calls == [] and unstamped.calls == []
+        # Offline: the old picture still goes, rather than none.
+        and offline.calls and offline_path == str(path) and offline_colour == (9, 9, 9)
+        and cancelled)
 
 
 def _fingerprints_check():
@@ -1415,6 +1641,10 @@ def main():
         "a sideboard goes only when something uses it, checked with the deck (spec 0215)":
             _sideboard_check(),
         "a Specialize card brings each card it turns into (spec 0207)": _specialize_check(),
+        "the Roles a deck's cards make go on their own, each under its name": _roles_check(),
+        "a meld card brings its melded card's picture": _meld_check(),
+        "a picture Scryfall changed since it was saved is downloaded again":
+            _placeholder_refresh_check(),
     }
     ok = True
     for label, passed in checks.items():
